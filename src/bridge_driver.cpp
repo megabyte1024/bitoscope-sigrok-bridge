@@ -46,7 +46,7 @@ Bridge::Bridge(std::span<const DriverRow> table, DemoMode demo) : table_(table),
   if (demo_ == DemoMode::kOff) {
     std::vector<bitoscope_usb_id> ids;
     for (const DeclaredUsbId& id : declaredUsbIds(table_)) {
-      ids.push_back({id.vendorId, id.productId, id.interfaceNumber, id.genericName});
+      ids.push_back({id.vendorId, id.productId, id.interfaceNumber, id.genericName, nullptr, nullptr});
     }
     finder_ = bitoscope_usb_finder(ids.data(), ids.size());
   }
