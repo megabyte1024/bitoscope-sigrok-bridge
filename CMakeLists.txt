@@ -43,7 +43,6 @@ else()
   pkg_check_modules(SIGROK_BRIDGE_GLIB_PC REQUIRED IMPORTED_TARGET glib-2.0)
   add_library(sigrok_bridge_glib INTERFACE)
   target_link_libraries(sigrok_bridge_glib INTERFACE PkgConfig::SIGROK_BRIDGE_GLIB_PC)
-  # WHY: libusb only through the shim's link interface: it then follows the shim, and the shim keeps interposing.
   add_library(sigrok_bridge_libusb INTERFACE)
   target_link_libraries(sigrok_bridge_libusb INTERFACE bridge_usb)
   add_library(bitoscope_libusb INTERFACE)
@@ -57,6 +56,11 @@ include(cmake/BitoscopeOptimization.cmake)
 add_subdirectory(sdk)
 
 include(cmake/BitoscopeOwnTargetWarnings.cmake)
+include(cmake/BitoscopeUtf8CodePage.cmake)
+
+cmake_language(DEFER CALL bitoscope_enable_warnings_on_own_targets "${CMAKE_SOURCE_DIR}")
+cmake_language(DEFER CALL bitoscope_optimize_own_targets "${CMAKE_SOURCE_DIR}")
+cmake_language(DEFER CALL bitoscope_use_utf8_in_own_programs "${CMAKE_SOURCE_DIR}")
 
 add_subdirectory(usbshim)
 add_library(sigrok_bridge_usb_shim INTERFACE)
@@ -72,16 +76,14 @@ if(MSVC)
   else()
     set(sigrok_bridge_default_dir "${sigrok_bridge_full_dir}")
   endif()
+  set(sigrok_bridge_defaults_of_earlier_configure "${sigrok_bridge_vendored_dir}" "${sigrok_bridge_full_dir}")
   set(SIGROK_MSVC_DIR "${sigrok_bridge_default_dir}" CACHE PATH
       "What scripts/build_libsigrok.sh put together (include/, lib/libsigrok-4.def and bin/*.dll), or vendor/sigrok-msvc")
-  # WHY: MSBuild reads "%XX" in a path as a hex escape, so a "%" in this folder breaks the build commands.
   if(SIGROK_MSVC_DIR MATCHES "%|\\$PWD")
     message(WARNING "SIGROK_MSVC_DIR '${SIGROK_MSVC_DIR}' holds a variable the shell did not expand (%CD% works "
                     "only in cmd, $PWD only in PowerShell and sh): using ${sigrok_bridge_default_dir} instead.")
     set(SIGROK_MSVC_DIR "${sigrok_bridge_default_dir}" CACHE PATH "" FORCE)
-  # WHY: A cached default must follow: build_libsigrok.sh makes third_party/sigrok-msvc after the first configure.
-  elseif(SIGROK_BRIDGE_USE_VENDORED OR SIGROK_MSVC_DIR STREQUAL sigrok_bridge_vendored_dir
-         OR SIGROK_MSVC_DIR STREQUAL sigrok_bridge_full_dir)
+  elseif(SIGROK_BRIDGE_USE_VENDORED OR SIGROK_MSVC_DIR IN_LIST sigrok_bridge_defaults_of_earlier_configure)
     set(SIGROK_MSVC_DIR "${sigrok_bridge_default_dir}" CACHE PATH "" FORCE)
   endif()
   if(NOT EXISTS "${SIGROK_MSVC_DIR}/lib/libsigrok-4.def")
@@ -180,8 +182,8 @@ endif()
 function(sigrok_bridge_compile_settings target)
   target_compile_features(${target} PUBLIC cxx_std_23)
   if(MSVC)
-    # WHY: C4324 only reports padding an alignas asks for, GCC and Clang have no such warning (owner, 2026-10-21).
-    target_compile_options(${target} PRIVATE /W4 /wd4324 /utf-8)
+    set(allow_padding_from_alignas /wd4324)
+    target_compile_options(${target} PRIVATE /W4 ${allow_padding_from_alignas} /utf-8)
     target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
@@ -205,6 +207,7 @@ add_library(sigrok_bridge_device STATIC
 target_include_directories(sigrok_bridge_device PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(sigrok_bridge_device PUBLIC
     bitoscope_driver_usb_sdk sigrok_bridge_sigrok sigrok_bridge_usb_shim sigrok_bridge_table sigrok_bridge_listing)
+target_link_libraries(sigrok_bridge_device PRIVATE bitoscope_display_text)
 sigrok_bridge_compile_settings(sigrok_bridge_device)
 
 add_library(sigrok_bridge_threshold STATIC src/threshold.cpp)
@@ -213,14 +216,12 @@ sigrok_bridge_compile_settings(sigrok_bridge_threshold)
 
 add_library(sigrok_bridge_pwm STATIC src/pwm_generator.cpp)
 target_link_libraries(sigrok_bridge_pwm PUBLIC sigrok_bridge_device)
+target_link_libraries(sigrok_bridge_pwm PRIVATE bitoscope_display_text)
 sigrok_bridge_compile_settings(sigrok_bridge_pwm)
-
-add_library(sigrok_bridge_core_keeper STATIC src/core_keeper.cpp)
-target_include_directories(sigrok_bridge_core_keeper PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-sigrok_bridge_compile_settings(sigrok_bridge_core_keeper)
 
 add_library(sigrok_bridge_capture_rules STATIC src/capture_rules.cpp)
 target_link_libraries(sigrok_bridge_capture_rules PUBLIC sigrok_bridge_table)
+target_link_libraries(sigrok_bridge_capture_rules PRIVATE bitoscope_display_text)
 sigrok_bridge_compile_settings(sigrok_bridge_capture_rules)
 
 add_library(sigrok_bridge_core STATIC
@@ -230,7 +231,8 @@ add_library(sigrok_bridge_core STATIC
 )
 target_link_libraries(sigrok_bridge_core PUBLIC
     sigrok_bridge_device sigrok_bridge_threshold sigrok_bridge_pwm
-    sigrok_bridge_capture_rules sigrok_bridge_core_keeper)
+    sigrok_bridge_capture_rules)
+target_link_libraries(sigrok_bridge_core PRIVATE bitoscope_display_text)
 if(WIN32)
   target_link_libraries(sigrok_bridge_core PUBLIC winmm)
 else()
@@ -306,11 +308,6 @@ if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sigrok-firmware")
 endif()
 
 if(EXISTS "${CMAKE_SOURCE_DIR}/private/CMakeLists.txt")
-  # WHY: Here, not in the subdirectory: ctest looks for its test file in the top build directory.
   enable_testing()
   add_subdirectory(private)
 endif()
-
-# WHY: Last, after every add_subdirectory: a target added below this line would get no warnings or optimization.
-bitoscope_enable_warnings_on_own_targets("${CMAKE_SOURCE_DIR}")
-bitoscope_optimize_own_targets("${CMAKE_SOURCE_DIR}")

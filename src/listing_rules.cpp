@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <format>
 #include <iterator>
 
 namespace sigrok_bridge {
@@ -14,9 +15,9 @@ std::string usbPortPath(int bus, std::span<const uint8_t> ports) {
   if (ports.empty()) {
     return {};
   }
-  std::string path = "usb/" + std::to_string(bus) + "-" + std::to_string(ports[0]);
+  std::string path = std::format("usb/{}-{}", bus, ports[0]);
   for (size_t i = 1; i < ports.size(); ++i) {
-    path += "." + std::to_string(ports[i]);
+    path += std::format(".{}", ports[i]);
   }
   return path;
 }
@@ -49,7 +50,7 @@ std::vector<DeclaredUsbId> declaredUsbIds(std::span<const DriverRow> table) {
   return declared;
 }
 
-std::string sigrokConn(uint8_t bus, uint8_t address) { return std::to_string(bus) + "." + std::to_string(address); }
+std::string sigrokConn(uint8_t bus, uint8_t address) { return std::format("{}.{}", bus, address); }
 
 bool claimRefusedAsBusy(std::string_view sigrokError) {
   constexpr std::string_view kTexts[] = {"Another program or driver", "LIBUSB_ERROR_BUSY"};
@@ -85,7 +86,7 @@ std::string ownSerialNumber(std::string_view serial, std::string_view vendor, st
   }
   const std::string vendorName = comparableName(vendor);
   const std::string modelName = comparableName(model);
-  const std::string names[] = {vendorName, modelName, comparableName(std::string(vendor) + " " + std::string(model))};
+  const std::string names[] = {vendorName, modelName, comparableName(std::format("{} {}", vendor, model))};
   const bool repeatsName =
       std::any_of(std::begin(names), std::end(names), [&](const std::string& name) { return name == compared; });
   return repeatsName ? std::string() : std::string(serial);

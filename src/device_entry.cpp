@@ -5,18 +5,22 @@
 #include "device_entry.h"
 
 #include <algorithm>
+#include <format>
 #include <string>
 #include <vector>
 
 #include <glib.h>
 #include <libsigrok/libsigrok.h>
 
+#include "bitoscope_plugin_common_cpp.h"
 #include "bridge_device.h"
 #include "capture.h"
 #include "listing_rules.h"
 #include "pwm_generator.h"
 #include "threshold.h"
 #include "usb_id_table.h"
+
+namespace plugin = bitoscope::plugin;
 
 namespace sigrok_bridge {
 
@@ -100,7 +104,7 @@ std::string nameOf(const sr_dev_inst* sdi, bool demo, const char* driverName) {
   if (name.empty()) {
     name = driverName;
   }
-  return name + " (sigrok)";
+  return std::format("{} (sigrok)", name);
 }
 
 bool listAnalyzer(bitoscope_device* listed, BridgeDevice& device, const ThresholdDescription* threshold,
@@ -206,8 +210,8 @@ int describeDevice(BridgeDevice& device, bitoscope_device* listed, bitoscope_rep
   device.serialNumber =
       serial != nullptr ? ownSerialNumber(serial, vendor != nullptr ? vendor : "", model != nullptr ? model : "") : "";
   if (serial != nullptr && serial[0] != '\0' && device.serialNumber.empty()) {
-    bitoscope_log(BITOSCOPE_LOG_INFO, "%s: serial number \"%s\" only repeats its name; device is known by its port",
-                  device.id.c_str(), serial);
+    plugin::log(plugin::LogLevel::info, "{}: serial number \"{}\" only repeats its name; device is known by its port",
+                device.id, serial);
   }
   device.threshold = ThresholdSetting{};
   device.pwm = PwmGenerator{};
@@ -215,8 +219,8 @@ int describeDevice(BridgeDevice& device, bitoscope_device* listed, bitoscope_rep
   if (!addToEntry(listed, device, reply)) {
     return BITOSCOPE_ERROR;
   }
-  bitoscope_log(BITOSCOPE_LOG_INFO, "described %s \"%s\": %zu channels, %zu sample rates", device.id.c_str(),
-                device.name.c_str(), device.channelNames.size(), device.sampleRatesMilliHz.size());
+  plugin::log(plugin::LogLevel::info, "described {} \"{}\": {} channels, {} sample rates", device.id, device.name,
+              device.channelNames.size(), device.sampleRatesMilliHz.size());
   return BITOSCOPE_OK;
 }
 

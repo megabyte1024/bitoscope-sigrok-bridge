@@ -11,11 +11,14 @@
 #include <libusb.h>
 
 #include "bridge_usb.h"
+#include "claimed_interfaces.h"
 
 #define REAL_FUNCTIONS(X) \
 	X(libusb_exit) \
 	X(libusb_close) \
 	X(libusb_claim_interface) \
+	X(libusb_set_interface_alt_setting) \
+	X(libusb_error_name) \
 	X(libusb_get_device) \
 	X(libusb_get_device_descriptor) \
 	X(libusb_endpoint_supports_raw_io) \
@@ -23,7 +26,7 @@
 	X(libusb_submit_transfer)
 
 struct real_functions {
-#define X(name) __typeof__(name) name;
+#define X(name) __typeof__(&name) name;
 	REAL_FUNCTIONS(X)
 #undef X
 };
@@ -41,7 +44,7 @@ static BOOL CALLBACK load_real(PINIT_ONCE once, PVOID parameter, PVOID *context)
 	if (!module)
 		return FALSE;
 #define X(name) \
-	if (!(real_table.name = (__typeof__(name))GetProcAddress(module, #name))) \
+	if (!(real_table.name = (__typeof__(&name))GetProcAddress(module, #name))) \
 		return FALSE;
 	REAL_FUNCTIONS(X)
 #undef X
@@ -53,7 +56,7 @@ static void complain(const char *what, const char *detail);
 static const struct real_functions *real(void)
 {
 	if (!InitOnceExecuteOnce(&real_once, load_real, NULL, NULL)) {
-		complain("libusb-1.0.dll", "cannot be loaded, or lacks a function the shim calls");
+		complain("libusb-1.0.dll", "cannot be loaded, or lacks function that shim calls");
 		abort();
 	}
 	return &real_table;
@@ -302,7 +305,7 @@ const struct libusb_pollfd ** LIBUSB_CALL libusb_get_pollfds(libusb_context *ctx
 		return NULL;
 	timer = count_poller_and_get_timer(ctx);
 	if (!timer) {
-		complain("libusb_get_pollfds", "no waitable timer for the context");
+		complain("libusb_get_pollfds", "no waitable timer for context");
 		free(list);
 		return NULL;
 	}
@@ -342,6 +345,8 @@ struct watched_handle {
 static struct watched_handle handles[MAX_HANDLES];
 static size_t handle_count;
 
+static struct claimed_interfaces claimed;
+
 static int handle_is_watched_locked(libusb_device_handle *handle, uint8_t endpoint)
 {
 	size_t i;
@@ -362,7 +367,7 @@ static void watch_handle(libusb_device_handle *handle, uint8_t endpoint)
 			handles[handle_count].endpoint = endpoint;
 			handle_count++;
 		} else {
-			complain("too many open devices", "the transfers of one more are not watched");
+			complain("too many open devices", "transfers of one more are not watched");
 		}
 	}
 	ReleaseSRWLockExclusive(&shim_lock);
@@ -379,6 +384,7 @@ static void forget_handle(libusb_device_handle *handle)
 		else
 			i++;
 	}
+	forget_claimed_interfaces(&claimed, handle);
 	ReleaseSRWLockExclusive(&shim_lock);
 }
 
@@ -400,7 +406,7 @@ static void enable_raw_io(libusb_device_handle *handle, uint8_t endpoint)
 	complain("RAW_IO could not be switched on", text);
 }
 
-static void after_claim(libusb_device_handle *handle)
+static void watch_endpoints_of(libusb_device_handle *handle)
 {
 	struct libusb_device_descriptor descriptor;
 	struct watched_endpoint endpoints_of_this_device[MAX_ENDPOINTS];
@@ -428,11 +434,39 @@ static void after_claim(libusb_device_handle *handle)
 int LIBUSB_CALL libusb_claim_interface(libusb_device_handle *dev_handle, int interface_number)
 {
 	int result;
+	int remembered;
 
 	result = real()->libusb_claim_interface(dev_handle, interface_number);
-	if (result == 0)
-		after_claim(dev_handle);
-	return result;
+	if (result != 0)
+		return result;
+	AcquireSRWLockExclusive(&shim_lock);
+	remembered = remember_claimed_interface(&claimed, dev_handle, interface_number);
+	ReleaseSRWLockExclusive(&shim_lock);
+	if (remembered != 0)
+		complain("too many claimed interfaces", "one more is not reset before captures");
+	watch_endpoints_of(dev_handle);
+	return 0;
+}
+
+const char *bridge_usb_reset_claimed_interfaces(void)
+{
+	struct claimed_interfaces now;
+	size_t i;
+
+	AcquireSRWLockShared(&shim_lock);
+	now = claimed;
+	ReleaseSRWLockShared(&shim_lock);
+
+	if (now.count == 0)
+		return real()->libusb_error_name(LIBUSB_ERROR_NOT_FOUND);
+	for (i = 0; i < now.count; i++) {
+		int result = real()->libusb_set_interface_alt_setting(now.entries[i].handle, now.entries[i].number, 0);
+
+		if (result != 0)
+			return real()->libusb_error_name(result);
+		watch_endpoints_of(now.entries[i].handle);
+	}
+	return NULL;
 }
 
 void LIBUSB_CALL libusb_close(libusb_device_handle *dev_handle)
@@ -527,7 +561,7 @@ static void LIBUSB_CALL transfer_done(struct libusb_transfer *transfer)
 	driver_callback = unwrap_transfer(transfer, &was_wrapped);
 	if (!was_wrapped) {
 		count(&transfers_failed);
-		complain("a transfer completed that the shim did not submit", NULL);
+		complain("transfer completed that shim did not submit", NULL);
 		return;
 	}
 	count(&transfers_completed);

@@ -4,21 +4,25 @@
 
 #include "bridge_driver.h"
 
+#include <format>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <utility>
 
+#include "bitoscope_plugin_common_cpp.h"
 #include "device_entry.h"
 #include "device_scan.h"
 #include "sigrok_context.h"
+
+namespace plugin = bitoscope::plugin;
 
 namespace sigrok_bridge {
 
 namespace {
 
 constexpr const char* kDisplayName = "sigrok bridge";
-constexpr const char* kVersion = "0.5.0";
+constexpr const char* kVersion = "0.6.0";
 constexpr const char* kDemoDeviceId = "demo-0";
 
 Bridge& bridgeOf(void* user) { return *static_cast<Bridge*>(user); }
@@ -78,10 +82,8 @@ int Bridge::enumerate(bitoscope_found_devices* found) {
     said = true;
     std::string value;
     readEnvironment("BITOSCOPE_SIGROK_BRIDGE_DEMO", value);
-    bitoscope_log(BITOSCOPE_LOG_WARNING,
-                  "BITOSCOPE_SIGROK_BRIDGE_DEMO=%s: libsigrok's demo device is listed, and no real device is looked "
-                  "for",
-                  value.c_str());
+    plugin::log(plugin::LogLevel::warning, "BITOSCOPE_SIGROK_BRIDGE_DEMO={}: libsigrok's demo device is listed, and no "
+                "real device is looked for", value);
   }
   return bitoscope_add_found_device(found, kDemoDeviceId);
 }
@@ -121,7 +123,7 @@ int Bridge::identify(const bitoscope_found_device& found, bitoscope_device* devi
 int Bridge::open(const bitoscope_found_device& found, void** session, bitoscope_reply* reply) {
   std::lock_guard lock(sigrokMutex());
   if (held_ != nullptr) {
-    return answer(reply, BITOSCOPE_ERROR, "sigrok bridge holds " + held_->id + " already");
+    return answer(reply, BITOSCOPE_ERROR, std::format("sigrok bridge holds {} already", held_->id));
   }
   const OneDeviceScan scan = demo_ == DemoMode::kOff ? scanOneDevice(table_, found) : scanDemoDevice();
   if (scan.status != BITOSCOPE_OK) {
@@ -136,13 +138,14 @@ int Bridge::open(const bitoscope_found_device& found, void** session, bitoscope_
   clearLastSigrokError();
   if (openDevice(*opened) != SR_OK) {
     const std::string sigrokError = lastSigrokError();
-    const std::string text = "libsigrok could not open " + opened->id + (sigrokError.empty() ? "" : ": " + sigrokError);
+    const std::string text = std::format("libsigrok could not open {}{}", opened->id,
+                                         sigrokError.empty() ? "" : std::format(": {}", sigrokError));
     return answer(reply, claimRefusedAsBusy(sigrokError) ? BITOSCOPE_BUSY : BITOSCOPE_ERROR, text);
   }
   if (const std::string conn = currentSigrokConn(opened->sdi); !conn.empty()) {
     opened->sigrokConn = conn;
   }
-  bitoscope_log(BITOSCOPE_LOG_INFO, "%s is open and held until session ends", opened->id.c_str());
+  plugin::log(plugin::LogLevel::info, "{} is open and held until session ends", opened->id);
   held_ = opened.release();
   *session = held_;
   return BITOSCOPE_OK;
@@ -155,8 +158,7 @@ void Bridge::close(void* session) {
     held_ = nullptr;
   }
   if (device->capturing.load()) {
-    // WHY: An abandoned libsigrok session may still call into the device, so it is never freed.
-    bitoscope_log(BITOSCOPE_LOG_WARNING, "%s is left open: capture's session was abandoned on it", device->id.c_str());
+    plugin::log(plugin::LogLevel::warning, "{} is left open: capture's session was abandoned on it", device->id);
     return;
   }
   closeDevice(*device);

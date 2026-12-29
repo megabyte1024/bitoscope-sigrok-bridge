@@ -26,6 +26,8 @@ int bridge_usb_transfer_failed(int status);
 
 uint64_t bridge_usb_failed_transfer_count(void);
 
+const char *bridge_usb_reset_claimed_interfaces(void);
+
 struct bridge_usb_counters {
   uint64_t raw_io_enabled;
   uint64_t raw_io_failed;

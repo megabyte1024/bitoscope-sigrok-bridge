@@ -51,7 +51,6 @@ if [ ! -f "${1:-$default_source}/configure.ac" ]; then
     exit 1
   fi
   mkdir -p "$third_party"
-  # WHY: LF line endings: autogen.sh and configure do not run with CRLF.
   (cd "$third_party" && "$git" -c core.autocrlf=false clone https://github.com/sigrokproject/libsigrok.git libsigrok)
   (cd "$default_source" && "$git" checkout "$wanted_commit")
 fi
@@ -107,7 +106,7 @@ mkdir -p "$build_dir"
 cd "$build_dir"
 if [ ! -f Makefile ]; then
   PKG_CONFIG_LIBDIR="$shim_pc:$vcpkg/lib/pkgconfig:$vcpkg/share/pkgconfig" PKG_CONFIG_PATH= \
-    "$source_dir/configure" --prefix="$install_dir" --enable-shared --disable-static --disable-bindings
+    CFLAGS=-O2 CXXFLAGS=-O2 "$source_dir/configure" --prefix="$install_dir" --enable-shared --disable-static --disable-bindings
 fi
 physical_cores=$(grep -E '^(physical id|core id)' /proc/cpuinfo | paste - - | sort -u | wc -l)
 [ "$physical_cores" -gt 0 ] || physical_cores=1

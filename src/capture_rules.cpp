@@ -5,17 +5,22 @@
 #include "capture_rules.h"
 
 #include <algorithm>
+#include <format>
 #include <limits>
 
+#include "numbers_as_text.h"
+
 namespace sigrok_bridge {
+
+using bitoscope::display_text::withThousands;
 
 namespace {
 
 std::string plural(uint64_t count, const char* one, const char* many) {
-  return std::to_string(count) + " " + (count == 1 ? one : many);
+  return std::format("{} {}", withThousands(count), count == 1 ? one : many);
 }
 
-std::string seconds(int64_t milliseconds) { return std::to_string(milliseconds / 1000) + " s"; }
+std::string seconds(int64_t milliseconds) { return std::format("{} s", milliseconds / 1000); }
 
 constexpr uint64_t kLargestUnitSizeAccepted = 0xFFFF;
 
@@ -43,20 +48,20 @@ uint64_t positiveNumberFromText(const char* text) {
 
 std::string startRefusal(const StartRequest& request) {
   if (request.buffered) {
-    return "the sigrok bridge only streams: buffered captures are not supported";
+    return "sigrok bridge only streams: buffered captures are not supported";
   }
   if (!request.deviceConnected) {
-    return "the device is no longer connected, or another program is using it";
+    return "device is no longer connected, or another program is using it";
   }
   if (request.sessionAbandoned) {
-    return "libsigrok did not stop this device after an earlier capture: the driver has to be restarted";
+    return "libsigrok did not stop this device after earlier capture: driver has to be restarted";
   }
   if (request.channelMask == 0) {
     return "no channel is selected";
   }
   if (request.sampleRateMilliHz == 0 || request.sampleRateMilliHz % kMilliHertzPerHertz != 0) {
-    return "a sample rate of " + std::to_string(request.sampleRateMilliHz) +
-           " mHz is not a whole number of hertz, which is what libsigrok takes";
+    return std::format("sample rate of {} mHz is not whole number of hertz, which is what libsigrok takes",
+                       withThousands(request.sampleRateMilliHz));
   }
   if (request.row != nullptr && request.row->startRefusal != nullptr) {
     const char* why = request.row->startRefusal(request.channelMask, request.sampleRateMilliHz / kMilliHertzPerHertz);
@@ -257,43 +262,42 @@ CaptureResult CaptureRules::result(std::string_view sigrokError) const {
     result.waitedForDriver = awaitingDriver_;
     return result;
   }
-  const std::string after = " after " + plural(failedAfterSamples_, "sample", "samples");
+  const std::string after = std::format(" after {}", plural(failedAfterSamples_, "sample", "samples"));
   std::string what;
   switch (state_ == State::kFailed ? failure_ : Failure::kNone) {
     case Failure::kUnitSize:
-      what = "libsigrok delivered samples of " + plural(failureNumbers_[0], "byte", "bytes") +
-             ", which cannot hold the captured channels," + after;
+      what = std::format("libsigrok delivered samples of {}, which cannot hold captured channels,{}",
+                         plural(failureNumbers_[0], "byte", "bytes"), after);
       break;
     case Failure::kUnitSizeChanged:
-      what = "libsigrok changed its samples from " + plural(failureNumbers_[0], "byte", "bytes") + " to " +
-             plural(failureNumbers_[1], "byte", "bytes") + "," + after;
+      what = std::format("libsigrok changed its samples from {} to {},{}", plural(failureNumbers_[0], "byte", "bytes"),
+                         plural(failureNumbers_[1], "byte", "bytes"), after);
       break;
     case Failure::kRaggedLength:
-      what = "libsigrok delivered a packet of " + plural(failureNumbers_[0], "byte", "bytes") +
-             ", which is not a whole number of " + std::to_string(failureNumbers_[1]) + "-byte samples," +
-             after;
+      what = std::format("libsigrok delivered packet of {}, which is not whole number of {}-byte samples,{}",
+                         plural(failureNumbers_[0], "byte", "bytes"), withThousands(failureNumbers_[1]), after);
       break;
     case Failure::kDelivery:
-      what = "the samples could not be delivered to the host" + after;
+      what = std::format("samples could not be delivered to host{}", after);
       result.failureReported = true;
       break;
     case Failure::kEarlyEnd:
-      what = "the device ended the capture by itself" + after + ", before a STOP or the sample limit";
+      what = std::format("device ended capture by itself{}, before STOP or sample limit", after);
       break;
     case Failure::kSessionEnded:
-      what = "libsigrok's session ended by itself" + after + ", before a STOP or the sample limit";
+      what = std::format("libsigrok's session ended by itself{}, before STOP or sample limit", after);
       break;
     case Failure::kUsbTransfer:
-      what = plural(failureNumbers_[0], "USB sample transfer", "USB sample transfers") + " failed" + after +
-             ": the samples in " + (failureNumbers_[0] == 1 ? "it" : "them") +
-             " are lost, and nothing in the stream shows where";
+      what = std::format("{} failed{}: samples in {} are lost, and nothing in stream shows where",
+                         plural(failureNumbers_[0], "USB sample transfer", "USB sample transfers"), after,
+                         failureNumbers_[0] == 1 ? "it" : "them");
       break;
     case Failure::kInternal:
-      what = "the sigrok bridge failed while handling a packet," + after;
+      what = std::format("sigrok bridge failed while handling packet,{}", after);
       break;
     case Failure::kNone:
-      what = "the capture ended without a reason after " + plural(samplesWritten_, "sample", "samples") +
-             " (a defect of the sigrok bridge)";
+      what = std::format("capture ended without reason after {} (defect of sigrok bridge)",
+                         plural(samplesWritten_, "sample", "samples"));
       break;
   }
   result.failure = withSigrokError(what, sigrokError);
@@ -301,17 +305,17 @@ CaptureResult CaptureRules::result(std::string_view sigrokError) const {
 }
 
 std::string endingText(const CaptureResult& result) {
-  std::string text = result.limitReached ? "sample limit reached" : "the host's STOP";
+  std::string text = result.limitReached ? "sample limit reached" : "host's STOP";
   if (result.waitedForDriver) {
-    text += result.stopRequested ? ", but the driver did not end the session within " +
-                                       seconds(kDriverEndLimitMs) + ": the bridge stopped it"
-                                 : ", and the driver ended the session itself: no stop was requested";
+    text += result.stopRequested ? std::format(", but driver did not end session within {}: bridge stopped it",
+                                               seconds(kDriverEndLimitMs))
+                                 : ", and driver ended session itself: no stop was requested";
   } else {
-    text += result.stopRequested ? ", and the bridge stopped the session"
-                                 : ", and the device ended the session before the bridge asked";
+    text += result.stopRequested ? ", and bridge stopped session"
+                                 : ", and device ended session before bridge asked";
   }
   if (result.sessionAbandoned) {
-    text += " - the session never ended";
+    text += " - session never ended";
   }
   return text;
 }
@@ -357,13 +361,13 @@ std::vector<EndStep> endSteps(const CaptureResult& result, std::string_view devi
   const bool lost = result.sessionAbandoned || gone;
   std::string lostReason;
   if (result.sessionAbandoned) {
-    lostReason = name + ": libsigrok did not stop the device within " + seconds(kStopLimitMs) +
-                 " of being asked to; the driver has to be restarted";
+    lostReason = std::format("{}: libsigrok did not stop device within {} of being asked to; driver has to be "
+                             "restarted", name, seconds(kStopLimitMs));
   } else if (gone) {
-    lostReason = name + " is gone: it is no longer on the USB bus after its capture failed";
+    lostReason = std::format("{} is gone: it is no longer on USB bus after its capture failed", name);
   }
   const std::string reopenText =
-      withSigrokError("the device could not be re-opened after the failed capture", reopenError);
+      withSigrokError("device could not be re-opened after failed capture", reopenError);
 
   if (lost && !lostAlreadyReported) {
     steps.push_back({EndStep::Kind::kDeviceLost, lostReason});
@@ -371,18 +375,18 @@ std::vector<EndStep> endSteps(const CaptureResult& result, std::string_view devi
   if (!result.succeeded && !result.failureReported) {
     std::string failure = result.failure;
     if (gone) {
-      failure += "; the device is gone (it is no longer on the USB bus)";
+      failure += "; device is gone (it is no longer on USB bus)";
     } else if (notReopened) {
-      failure += "; " + reopenText;
+      failure += std::format("; {}", reopenText);
     }
     steps.push_back({EndStep::Kind::kFailCapture, std::move(failure)});
   } else if (notReopened) {
-    steps.push_back({EndStep::Kind::kLogError, name + ": " + reopenText});
+    steps.push_back({EndStep::Kind::kLogError, std::format("{}: {}", name, reopenText)});
   }
   if (lost) {
     std::string line = lostReason;
     if (!result.succeeded) {
-      line += " - the capture failed: " + result.failure;
+      line += std::format(" - capture failed: {}", result.failure);
     }
     steps.push_back({EndStep::Kind::kLogError, std::move(line)});
   }

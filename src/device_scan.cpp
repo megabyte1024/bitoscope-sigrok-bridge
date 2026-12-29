@@ -5,15 +5,19 @@
 #include "device_scan.h"
 
 #include <cstdio>
+#include <format>
 #include <set>
 #include <string_view>
 
 #include <glib.h>
 
 #include "bitoscope_driver_usb.h"
+#include "bitoscope_plugin_common_cpp.h"
 #include "bridge_device.h"
 #include "listing_rules.h"
 #include "sigrok_context.h"
+
+namespace plugin = bitoscope::plugin;
 
 namespace sigrok_bridge {
 
@@ -38,12 +42,12 @@ sr_dev_driver* sigrokDriver(const char* name, std::string& why) {
     }
   }
   if (driver == nullptr) {
-    why = std::string("this libsigrok has no driver ") + name;
+    why = std::format("this libsigrok has no driver {}", name);
     return nullptr;
   }
   if (initializedDrivers().count(name) == 0) {
     if (sr_driver_init(context, driver) != SR_OK) {
-      why = std::string("libsigrok driver ") + name + " does not initialize";
+      why = std::format("libsigrok driver {} does not initialize", name);
       return nullptr;
     }
     initializedDrivers().insert(name);
@@ -93,7 +97,7 @@ Address addressOf(sr_dev_inst* sdi, std::string& conn) {
 }
 
 std::string firmwareLoadingText(const DriverRow& row) {
-  return std::string(row.driver) + " loaded firmware into it, and it enumerates again";
+  return std::format("{} loaded firmware into it, and it enumerates again", row.driver);
 }
 
 std::string usbIdText(uint16_t vendorId, uint16_t productId) {
@@ -109,21 +113,20 @@ OneDeviceScan scanOneDevice(std::span<const DriverRow> table, const bitoscope_fo
   const std::string id = device.id != nullptr ? device.id : "";
   bitoscope_usb_location usb{};
   if (device.transport != BITOSCOPE_TRANSPORT_USB || bitoscope_usb_location_of(&device, &usb) != BITOSCOPE_OK) {
-    result.text = "device \"" + id + "\" was not found on USB";
+    result.text = std::format("device \"{}\" was not found on USB", id);
     return result;
   }
   const std::string conn = sigrokConn(usb.bus, usb.address);
   const std::string portPath = usbPortPath(usb.bus, std::span<const uint8_t>(usb.ports, usb.num_ports));
   std::string tried;
   for (const DriverRow* row : rowsDeclaring(table, usb.vendor_id, usb.product_id)) {
-    tried += (tried.empty() ? "" : ", ") + std::string(row->driver);
+    tried += std::format("{}{}", tried.empty() ? "" : ", ", row->driver);
     std::string why;
     sr_dev_driver* driver = sigrokDriver(row->driver, why);
     if (driver == nullptr) {
-      bitoscope_log(BITOSCOPE_LOG_WARNING, "%s: %s", id.c_str(), why.c_str());
+      plugin::log(plugin::LogLevel::warning, "{}: {}", id, why);
       continue;
     }
-    // WHY: Clear before each scan: a scan adds its instances to the driver's list, and nothing else frees them.
     sr_dev_clear(driver);
     const SigrokLineWatch firmwareUpload(row->firmwareUploadedLine);
     GSList* found = scanDriver(driver, row->honoursConn ? &conn : nullptr);
@@ -157,8 +160,8 @@ OneDeviceScan scanOneDevice(std::span<const DriverRow> table, const bitoscope_fo
     result.status = BITOSCOPE_OK;
     return result;
   }
-  result.text = "libsigrok found no device at " + conn + " (USB id " + usbIdText(usb.vendor_id, usb.product_id) +
-                ", driver " + (tried.empty() ? std::string("none") : tried) + ")";
+  result.text = std::format("libsigrok found no device at {} (USB id {}, driver {})", conn,
+                            usbIdText(usb.vendor_id, usb.product_id), tried.empty() ? std::string("none") : tried);
   return result;
 }
 
@@ -196,13 +199,12 @@ std::optional<bool> foundAtItsPlace(const BridgeDevice& device) {
   std::string why;
   sr_dev_driver* driver = sigrokDriver(device.row->driver, why);
   if (driver == nullptr) {
-    bitoscope_log(BITOSCOPE_LOG_WARNING, "%s: %s", device.id.c_str(), why.c_str());
+    plugin::log(plugin::LogLevel::warning, "{}: {}", device.id, why);
     return std::nullopt;
   }
-  // WHY: No sr_dev_clear here: it would free the held instance; this scan's instances stay until the next clear.
-  GSList* found = scanDriver(driver, device.row->honoursConn ? &device.sigrokConn : nullptr);
-  const bool present = instanceAt(found, device.portPath) != nullptr;
-  g_slist_free(found);
+  GSList* foundWithoutClearingHeldOne = scanDriver(driver, device.row->honoursConn ? &device.sigrokConn : nullptr);
+  const bool present = instanceAt(foundWithoutClearingHeldOne, device.portPath) != nullptr;
+  g_slist_free(foundWithoutClearingHeldOne);
   return present;
 }
 

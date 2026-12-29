@@ -22,9 +22,13 @@
 #include <bridge_usb/bridge_usb.h>
 
 #include "bitoscope_driver.h"
+#include "bitoscope_plugin_common_cpp.h"
 
 #include "listing_rules.h"
+#include "path_text.h"
 #include "usb_id_table.h"
+
+namespace plugin = bitoscope::plugin;
 
 namespace sigrok_bridge {
 
@@ -66,18 +70,18 @@ bool noteWatchedLineAndAllowForward(int level, const char* line) {
   return level <= watch.chosenLevel;
 }
 
-int bitoscopeLevel(int sigrokLevel) {
+plugin::LogLevel bitoscopeLevel(int sigrokLevel) {
   switch (severityOfSigrokLevel(sigrokLevel)) {
     case LogSeverity::kError:
-      return BITOSCOPE_LOG_ERROR;
+      return plugin::LogLevel::error;
     case LogSeverity::kWarning:
-      return BITOSCOPE_LOG_WARNING;
+      return plugin::LogLevel::warning;
     case LogSeverity::kInfo:
-      return BITOSCOPE_LOG_INFO;
+      return plugin::LogLevel::info;
     case LogSeverity::kDebug:
       break;
   }
-  return BITOSCOPE_LOG_DEBUG;
+  return plugin::LogLevel::debug;
 }
 
 int forwardLog(void* data, int level, const char* format, va_list args) noexcept {
@@ -86,7 +90,7 @@ int forwardLog(void* data, int level, const char* format, va_list args) noexcept
     char line[kLineBytes];
     const int length = std::vsnprintf(line, sizeof(line), format, args);
     if (length < 0) {
-      std::snprintf(line, sizeof(line), "(a log line that could not be formatted: %s)", format);
+      std::snprintf(line, sizeof(line), "(log line that could not be formatted: %s)", format);
     }
     size_t size = std::char_traits<char>::length(line);
     while (size > 0 && (line[size - 1] == '\n' || line[size - 1] == '\r' || line[size - 1] == ' ')) {
@@ -98,16 +102,11 @@ int forwardLog(void* data, int level, const char* format, va_list args) noexcept
       std::memcpy(last.text, line, size + 1);
     }
     if (noteWatchedLineAndAllowForward(level, line)) {
-      bitoscope_log(bitoscopeLevel(level), "libsigrok: %s", line);
+      plugin::log(bitoscopeLevel(level), "libsigrok: {}", line);
     }
   } catch (...) {
   }
   return 0;
-}
-
-std::string utf8(const std::filesystem::path& path) {
-  const std::u8string text = path.u8string();
-  return std::string(text.begin(), text.end());
 }
 
 #ifdef _WIN32
@@ -155,15 +154,15 @@ void chooseFirmwareDirectory() {
   const std::filesystem::path systemDirectory = systemFirmwareDirectory();
   std::error_code ignored;
   const std::string choice =
-      firmwareDirectoryChoice(userSetIt, utf8(beside), std::filesystem::is_directory(beside, ignored),
-                              utf8(systemDirectory), std::filesystem::is_directory(systemDirectory, ignored));
+      firmwareDirectoryChoice(userSetIt, bitoscope::display_text::pathText(beside), std::filesystem::is_directory(beside, ignored),
+                              bitoscope::display_text::pathText(systemDirectory), std::filesystem::is_directory(systemDirectory, ignored));
   if (userSetIt) {
-    bitoscope_log(BITOSCOPE_LOG_INFO, "firmware directory from SIGROK_FIRMWARE_DIR: %s", userValue.c_str());
+    plugin::log(plugin::LogLevel::info, "firmware directory from SIGROK_FIRMWARE_DIR: {}", userValue);
   } else if (choice.empty()) {
-    bitoscope_log(BITOSCOPE_LOG_INFO, "no sigrok-firmware directory found: units that need firmware fail");
+    plugin::log(plugin::LogLevel::info, "no sigrok-firmware directory found: units that need firmware fail");
   } else {
     g_setenv("SIGROK_FIRMWARE_DIR", choice.c_str(), TRUE);
-    bitoscope_log(BITOSCOPE_LOG_INFO, "firmware directory: %s", choice.c_str());
+    plugin::log(plugin::LogLevel::info, "firmware directory: {}", choice);
   }
 }
 
@@ -223,7 +222,7 @@ sr_context* sigrokContext() {
 
   const int status = sr_init(&context);
   if (status != SR_OK) {
-    bitoscope_log(BITOSCOPE_LOG_ERROR, "sr_init failed: %s", sr_strerror(status));
+    plugin::log(plugin::LogLevel::error, "sr_init failed: {}", sr_strerror(status));
     context = nullptr;
   }
   return context;
@@ -242,17 +241,15 @@ bool usbRawIoOffForTest() { return rawIoOffForTest().load(); }
 
 bool setUpUsbShim() {
   if (bridge_usb_api_version() != BRIDGE_USB_API_VERSION) {
-    bitoscope_log(BITOSCOPE_LOG_ERROR,
-                  "the USB shim beside the driver is version %d and the bridge was built for version %d: "
-                  "USB captures will not work until both are from one build",
-                  bridge_usb_api_version(), BRIDGE_USB_API_VERSION);
+    plugin::log(plugin::LogLevel::error, "USB shim beside driver is version {} and bridge was built for version {}: "
+                "USB captures will not work until both are from one build", bridge_usb_api_version(),
+                BRIDGE_USB_API_VERSION);
     return false;
   }
 #ifndef _WIN32
   if (!bridge_usb_is_interposing()) {
-    bitoscope_log(BITOSCOPE_LOG_ERROR,
-                  "libusb_submit_transfer() is not the USB shim's in this process (libusb comes before "
-                  "libbridge_usb.so in the lookup order): failed USB transfers would go unseen");
+    plugin::log(plugin::LogLevel::error, "libusb_submit_transfer() is not USB shim's in this process (libusb comes "
+                "before libbridge_usb.so in lookup order): failed USB transfers would go unseen");
     return false;
   }
 #endif
@@ -263,17 +260,14 @@ bool setUpUsbShim() {
 #endif
   rawIoOffForTest() = rawIoOff;
   if (rawIoOff) {
-    bitoscope_log(BITOSCOPE_LOG_WARNING,
-                  "TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_NO_RAW_IO is set: WinUSB RAW_IO is NOT switched on "
-                  "for the devices' sample endpoints, and their captures will lose samples");
+    plugin::log(plugin::LogLevel::warning, "TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_NO_RAW_IO is set: WinUSB RAW_IO is "
+                "NOT switched on for devices' sample endpoints, and their captures will lose samples");
   }
   bool ok = true;
   for (const ShimEndpoint& one : shimEndpoints(driverTable())) {
     if (bridge_usb_watch_endpoint(one.vendorId, one.productId, one.endpoint, rawIoOff ? 0 : 1) != 0) {
-      bitoscope_log(BITOSCOPE_LOG_ERROR,
-                    "the USB shim refused endpoint 0x%02x of %04x:%04x: captures of that device will lose "
-                    "samples or fail",
-                    one.endpoint, one.vendorId, one.productId);
+      plugin::log(plugin::LogLevel::error, "USB shim refused endpoint 0x{:02x} of {:04x}:{:04x}: captures of that "
+                  "device will lose samples or fail", one.endpoint, one.vendorId, one.productId);
       ok = false;
     }
   }
@@ -292,6 +286,12 @@ void clearLastSigrokError() {
   last.text[0] = '\0';
 }
 
+namespace {
+
+constexpr int kLevelOfWatchedLines = SR_LOG_INFO;
+
+}
+
 SigrokLineWatch::SigrokLineWatch(const char* line) {
   if (line == nullptr) {
     return;
@@ -308,9 +308,8 @@ SigrokLineWatch::SigrokLineWatch(const char* line) {
     watch.chosenLevel = previousLevel_;
   }
   watching_ = true;
-  if (previousLevel_ < SR_LOG_INFO) {
-    // WHY: sr_log() drops a line above its level before any callback sees it, and the watched lines are INFO.
-    sr_log_loglevel_set(SR_LOG_INFO);
+  if (previousLevel_ < kLevelOfWatchedLines) {
+    sr_log_loglevel_set(kLevelOfWatchedLines);
   }
 }
 
@@ -318,7 +317,7 @@ SigrokLineWatch::~SigrokLineWatch() {
   if (!watching_) {
     return;
   }
-  if (previousLevel_ < SR_LOG_INFO) {
+  if (previousLevel_ < kLevelOfWatchedLines) {
     sr_log_loglevel_set(previousLevel_);
   }
   ActiveLineWatch& watch = activeLineWatch();

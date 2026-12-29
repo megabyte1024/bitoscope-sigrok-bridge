@@ -4,16 +4,24 @@
 
 #include "pwm_generator.h"
 
+#include <format>
 #include <mutex>
 #include <optional>
 #include <utility>
 
 #include <libsigrok/libsigrok.h>
 
+#include "bitoscope_plugin_common_cpp.h"
 #include "bridge_device.h"
+#include "numbers_as_text.h"
 #include "sigrok_context.h"
 
+namespace plugin = bitoscope::plugin;
+
 namespace sigrok_bridge {
+
+using bitoscope::display_text::withThousands;
+using bitoscope::display_text::withThousandsSigned;
 
 namespace {
 
@@ -31,34 +39,34 @@ bool isPwmOutput(const PwmGroupOptions& group) {
          hasSettableOption(group, SR_CONF_DUTY_CYCLE);
 }
 
-std::string hertzText(uint64_t hertz) { return std::to_string(hertz) + " Hz"; }
+std::string hertzText(uint64_t hertz) { return std::format("{} Hz", withThousands(hertz)); }
 
 std::string milliHertzText(uint64_t milliHertz) {
   std::string fraction = std::to_string(milliHertz % 1000);
   fraction.insert(0, 3 - fraction.size(), '0');
-  return std::to_string(milliHertz / 1000) + "." + fraction + " Hz";
+  return std::format("{}.{} Hz", withThousands(milliHertz / 1000), fraction);
 }
 
 std::string settingText(uint64_t hertz, uint32_t percent) {
-  return hertzText(hertz) + ", " + std::to_string(percent) + " %";
+  return std::format("{}, {} %", hertzText(hertz), percent);
 }
 
 std::string frequencyProblem(int64_t hertz, const PwmLimits& limits) {
   if (hertz < static_cast<int64_t>(limits.minHz)) {
-    return "frequency " + std::to_string(hertz) + " Hz is below the lowest the outputs make, " +
-           hertzText(limits.minHz);
+    return std::format("frequency {} Hz is below lowest that outputs make, {}", withThousandsSigned(hertz),
+                       hertzText(limits.minHz));
   }
   if (limits.maxHz != 0 && hertz > static_cast<int64_t>(limits.maxHz)) {
-    return "frequency " + std::to_string(hertz) + " Hz is above the highest the outputs make, " +
-           hertzText(limits.maxHz);
+    return std::format("frequency {} Hz is above highest that outputs make, {}", withThousandsSigned(hertz),
+                       hertzText(limits.maxHz));
   }
   return {};
 }
 
 std::string dutyProblem(int64_t percent) {
   if (percent < static_cast<int64_t>(kMinPwmDutyPercent) || percent > static_cast<int64_t>(kMaxPwmDutyPercent)) {
-    return "duty " + std::to_string(percent) + " % is not possible: the duty is " +
-           std::to_string(kMinPwmDutyPercent) + " to " + std::to_string(kMaxPwmDutyPercent) + " %";
+    return std::format("duty {} % is not possible: duty is {} to {} %", withThousandsSigned(percent),
+                       kMinPwmDutyPercent, kMaxPwmDutyPercent);
   }
   return {};
 }
@@ -135,13 +143,13 @@ PwmLimits pwmLimitsOfRow(uint64_t rowMinHz, uint64_t rowMaxHz) {
 }
 
 std::string pwmPropertyId(size_t output, const char* field) {
-  return "pwm" + std::to_string(output) + "_" + field;
+  return std::format("pwm{}_{}", output, field);
 }
 
 std::string sigrokFailureText(int status, const std::string& lastError) {
   std::string text = sr_strerror(status);
   if (!lastError.empty()) {
-    text += ": " + lastError;
+    text += std::format(": {}", lastError);
   }
   return text;
 }
@@ -154,24 +162,24 @@ PwmControl::PwmControl(std::vector<std::string> groupNames, PwmLimits limits)
 }
 
 std::string PwmControl::label(size_t output) const {
-  return "PWM output " + std::to_string(output) + " (" + groupNames_[output] + ")";
+  return std::format("PWM output {} ({})", output, groupNames_[output]);
 }
 
 std::string PwmControl::outputsOfMask(uint32_t mask, std::vector<size_t>& outputs) const {
   outputs.clear();
   if (mask == 0) {
-    return "no PWM output is selected (the channel mask is empty)";
+    return "no PWM output is selected (channel mask is empty)";
   }
   for (size_t bit = 0; bit < 32; ++bit) {
     if ((mask & (uint32_t{1} << bit)) == 0) {
       continue;
     }
     if (bit >= outputs_.size()) {
-      return "PWM output " + std::to_string(bit) + " does not exist: " +
-             (outputs_.empty() ? std::string("this device has no PWM outputs")
-                               : "this device has " + std::to_string(outputs_.size()) + " PWM output" +
-                                     (outputs_.size() == 1 ? "" : "s") + " (0 to " +
-                                     std::to_string(outputs_.size() - 1) + ")");
+      const std::string present = outputs_.empty()
+                                      ? "this device has no PWM outputs"
+                                      : std::format("this device has {} PWM output{} (0 to {})", outputs_.size(),
+                                                    outputs_.size() == 1 ? "" : "s", outputs_.size() - 1);
+      return std::format("PWM output {} does not exist: {}", bit, present);
     }
     outputs.push_back(bit);
   }
@@ -227,30 +235,30 @@ PwmReply PwmControl::failure(const std::vector<Planned>& plan, const Outcome& ou
   std::string what;
   switch (item.step) {
     case Step::frequency:
-      what = "setting the frequency to " + hertzText(item.hertz);
+      what = std::format("setting frequency to {}", hertzText(item.hertz));
       break;
     case Step::duty:
-      what = "setting the duty to " + std::to_string(item.percent) + " %";
+      what = std::format("setting duty to {} %", item.percent);
       break;
     case Step::on:
-      what = "turning the output on";
+      what = "turning output on";
       break;
     case Step::off:
-      what = "turning the output off";
+      what = "turning output off";
       break;
   }
-  std::string message = label(item.output) + ": " + what + " failed: " + outcome.error;
+  std::string message = std::format("{}: {} failed: {}", label(item.output), what, outcome.error);
 
   std::string finished;
   size_t previous = item.output;
   for (size_t i = 0; i < outcome.failed; ++i) {
     if (plan[i].output != item.output && plan[i].output != previous) {
-      finished += (finished.empty() ? "" : ", ") + label(plan[i].output);
+      finished += std::format("{}{}", finished.empty() ? "" : ", ", label(plan[i].output));
     }
     previous = plan[i].output;
   }
   if (!finished.empty()) {
-    message += "; already done before it: " + finished;
+    message += std::format("; already done before it: {}", finished);
   }
   return refusal(std::move(message));
 }
@@ -269,8 +277,8 @@ PwmReply PwmControl::setWaveform(PwmOutputSetter& setter, uint32_t mask, const P
   uint32_t percent = 0;
   if (fromCommand) {
     if (waveform.squareFrequencyMilliHz % 1000 != 0) {
-      return refusal("frequency " + milliHertzText(waveform.squareFrequencyMilliHz) +
-                     " is not a whole number of hertz: the outputs make whole hertz only");
+      return refusal(std::format("frequency {} is not whole number of hertz: outputs make whole hertz only",
+                                 milliHertzText(waveform.squareFrequencyMilliHz)));
     }
     const uint64_t wholeHertz = waveform.squareFrequencyMilliHz / 1000;
     if (std::string problem = frequencyProblem(static_cast<int64_t>(wholeHertz), limits_); !problem.empty()) {
@@ -284,11 +292,11 @@ PwmReply PwmControl::setWaveform(PwmOutputSetter& setter, uint32_t mask, const P
     percent = waveform.squareDutyPercent;
   } else if (waveform.name.empty()) {
     if (!turnOn) {
-      return refusal("configure needs a square wave: the waveform is empty");
+      return refusal("configure needs square wave: waveform is empty");
     }
   } else {
-    return refusal(std::string(command) + " refused: waveform \"" + waveform.name +
-                   "\" is not supported, the PWM outputs make a square wave only");
+    return refusal(std::format("{} refused: waveform \"{}\" is not supported, PWM outputs make square wave only",
+                               command, waveform.name));
   }
 
   std::vector<Planned> plan;
@@ -308,7 +316,8 @@ PwmReply PwmControl::setWaveform(PwmOutputSetter& setter, uint32_t mask, const P
   std::string message = turnOn ? "started " : "configured (not turned on) ";
   for (size_t i = 0; i < outputs.size(); ++i) {
     const PwmOutputState& state = outputs_[outputs[i]];
-    message += (i == 0 ? "" : "; ") + label(outputs[i]) + " at " + settingText(state.frequencyHz, state.dutyPercent);
+    message += std::format("{}{} at {}", i == 0 ? "" : "; ", label(outputs[i]),
+                           settingText(state.frequencyHz, state.dutyPercent));
   }
   return PwmReply{true, std::move(message), {}};
 }
@@ -337,7 +346,7 @@ PwmReply PwmControl::stop(PwmOutputSetter& setter, uint32_t mask) {
   }
   std::string message = "stopped ";
   for (size_t i = 0; i < outputs.size(); ++i) {
-    message += (i == 0 ? "" : "; ") + label(outputs[i]);
+    message += std::format("{}{}", i == 0 ? "" : "; ", label(outputs[i]));
   }
   return PwmReply{true, std::move(message), {}};
 }
@@ -362,21 +371,21 @@ PwmReply PwmControl::apply(PwmOutputSetter& setter, std::span<const PwmPropertyV
       } else if (value.id == pwmPropertyId(output, "frequency")) {
         known = true;
         if (std::string problem = frequencyProblem(value.integer, limits_); !problem.empty()) {
-          return refusal(label(output) + ": " + problem, value.id);
+          return refusal(std::format("{}: {}", label(output), problem), value.id);
         }
         want.hertz = static_cast<uint64_t>(value.integer);
         want.frequencyId = value.id;
       } else if (value.id == pwmPropertyId(output, "duty")) {
         known = true;
         if (std::string problem = dutyProblem(value.integer); !problem.empty()) {
-          return refusal(label(output) + ": " + problem, value.id);
+          return refusal(std::format("{}: {}", label(output), problem), value.id);
         }
         want.percent = static_cast<uint32_t>(value.integer);
         want.dutyId = value.id;
       }
     }
     if (!known) {
-      return refusal("this device's PWM generator has no property \"" + value.id + "\"", value.id);
+      return refusal(std::format("this device's PWM generator has no property \"{}\"", value.id), value.id);
     }
   }
 
@@ -426,13 +435,14 @@ PwmReply PwmControl::apply(PwmOutputSetter& setter, std::span<const PwmPropertyV
     const size_t output = touched[i];
     const Wanted& want = wanted[output];
     const PwmOutputState& state = outputs_[output];
-    message += (i == 0 ? "" : "; ") + label(output) + ": ";
+    message += std::format("{}{}: ", i == 0 ? "" : "; ", label(output));
     if (want.enabled && *want.enabled) {
-      message += "on at " + settingText(state.frequencyHz, state.dutyPercent);
+      message += std::format("on at {}", settingText(state.frequencyHz, state.dutyPercent));
     } else if (want.enabled) {
       message += "off";
     } else {
-      message += settingText(state.frequencyHz, state.dutyPercent) + (state.enabled ? " (on)" : " (off)");
+      message += std::format("{}{}", settingText(state.frequencyHz, state.dutyPercent),
+                             state.enabled ? " (on)" : " (off)");
     }
   }
   return PwmReply{true, std::move(message), {}};
@@ -466,7 +476,7 @@ class SigrokPwmOutputs final : public PwmOutputSetter {
  private:
   bool known(uint32_t output) const { return output < device_.pwm.groups.size(); }
   static PwmStatus unknown(uint32_t output) {
-    return PwmStatus{false, "the device has no channel group for output " + std::to_string(output)};
+    return PwmStatus{false, std::format("device has no channel group for output {}", output)};
   }
   PwmStatus set(uint32_t output, uint32_t key, GVariant* value) {
     clearLastSigrokError();
@@ -484,15 +494,16 @@ template <typename Command>
 PwmReply runOnDevice(BridgeDevice& device, Command&& command) {
   std::lock_guard lock(sigrokMutex());
   if (device.capturing.load()) {
-    return refusal("not while a capture is running: " + device.name + " is capturing, its PWM outputs cannot be changed");
+    return refusal(std::format("not while capture is running: {} is capturing, its PWM outputs cannot be changed",
+                               device.name));
   }
   if (device.sdi == nullptr) {
-    return refusal("device is no longer connected: " + device.name + " is gone");
+    return refusal(std::format("device is no longer connected: {} is gone", device.name));
   }
   clearLastSigrokError();
   const int status = openDevice(device);
   if (status != SR_OK) {
-    return refusal("cannot open " + device.name + ": " + sigrokFailureText(status, lastSigrokError()));
+    return refusal(std::format("cannot open {}: {}", device.name, sigrokFailureText(status, lastSigrokError())));
   }
   SigrokPwmOutputs setter(device);
   return command(device.pwm.control, setter);
@@ -579,7 +590,7 @@ bool readPwmWaveform(const bitoscope_waveform* given, PwmWaveform& waveform, bit
   if (waveform.name != "square") {
     return true;
   }
-  bitoscope_reply_message(reply, "the square wave's parameters cannot be read");
+  bitoscope_reply_message(reply, "square wave's parameters cannot be read");
   bitoscope_square_wave square{};
   if (bitoscope_read_square_wave(given, &square, reply) != BITOSCOPE_OK) {
     return false;
@@ -594,13 +605,13 @@ std::vector<PwmPropertyDefinition> pwmPropertyDefinitions(std::span<const std::s
                                                           const PwmLimits& limits) {
   std::vector<PwmPropertyDefinition> list;
   for (size_t output = 0; output < groupNames.size(); ++output) {
-    const std::string group = "PWM output " + std::to_string(output) + " (" + groupNames[output] + ")";
+    const std::string group = std::format("PWM output {} ({})", output, groupNames[output]);
 
     PwmPropertyDefinition enabled;
     enabled.id = pwmPropertyId(output, "enabled");
     enabled.name = "Output";
     enabled.type = BITOSCOPE_PROPERTY_BOOLEAN;
-    enabled.help = "Turns the output's square wave on or off.";
+    enabled.help = "Turns output's square wave on or off.";
     enabled.group = group;
     enabled.unit = BITOSCOPE_UNIT_NONE;
     enabled.booleanStyle = BITOSCOPE_BOOLEAN_ON_OFF;
@@ -611,7 +622,7 @@ std::vector<PwmPropertyDefinition> pwmPropertyDefinitions(std::span<const std::s
     frequency.id = pwmPropertyId(output, "frequency");
     frequency.name = "Frequency";
     frequency.type = BITOSCOPE_PROPERTY_INTEGER;
-    frequency.help = "The square wave's frequency, in whole hertz.";
+    frequency.help = "Square wave's frequency, in whole hertz.";
     frequency.group = group;
     frequency.unit = BITOSCOPE_UNIT_HERTZ;
     frequency.hasMinimum = true;
@@ -625,7 +636,7 @@ std::vector<PwmPropertyDefinition> pwmPropertyDefinitions(std::span<const std::s
     duty.id = pwmPropertyId(output, "duty");
     duty.name = "Duty";
     duty.type = BITOSCOPE_PROPERTY_INTEGER;
-    duty.help = "The share of each period the output is high, in whole percent.";
+    duty.help = "Share of each period in which output is high, in whole percent.";
     duty.group = group;
     duty.unit = BITOSCOPE_UNIT_PERCENT;
     duty.hasMinimum = true;
@@ -667,8 +678,8 @@ void addPwmGenerator(bitoscope_device* listed, BridgeDevice& device) {
     return;
   }
   if (truncated) {
-    bitoscope_log(BITOSCOPE_LOG_WARNING, "%s has more than %zu PWM outputs: only the first %zu are listed",
-                  device.id.c_str(), kMaxPwmOutputs, kMaxPwmOutputs);
+    plugin::log(plugin::LogLevel::warning, "{} has more than {} PWM outputs: only first {} are listed", device.id,
+                kMaxPwmOutputs, kMaxPwmOutputs);
   }
   std::vector<std::string> names;
   for (const sr_channel_group* group : groups) {
@@ -700,9 +711,8 @@ void addPwmGenerator(bitoscope_device* listed, BridgeDevice& device) {
   }
   device.pwm.groups = std::move(groups);
   device.pwm.control = PwmControl(names, limits);
-  bitoscope_log(BITOSCOPE_LOG_INFO, "%s: %zu PWM outputs (%s ...), %llu to %llu Hz", device.id.c_str(),
-                device.pwm.groups.size(), names.front().c_str(), static_cast<unsigned long long>(limits.minHz),
-                static_cast<unsigned long long>(limits.maxHz));
+  plugin::log(plugin::LogLevel::info, "{}: {} PWM outputs ({} ...), {} to {}", device.id, device.pwm.groups.size(),
+              names.front(), hertzText(limits.minHz), hertzText(limits.maxHz));
 }
 
 }

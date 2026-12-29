@@ -13,9 +13,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <libusb-1.0/libusb.h>
+#include <libusb.h>
 
 #include "bridge_usb.h"
+#include "claimed_interfaces.h"
 
 #define MAX_ENDPOINTS 64
 
@@ -30,6 +31,8 @@ static pthread_mutex_t shim_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static struct watched_endpoint endpoints[MAX_ENDPOINTS];
 static size_t endpoint_count;
+
+static struct claimed_interfaces claimed;
 
 static uint64_t transfers_completed;
 static uint64_t transfers_failed;
@@ -49,41 +52,60 @@ static uint64_t read_count(uint64_t *counter)
 	return __atomic_load_n(counter, __ATOMIC_SEQ_CST);
 }
 
-typedef int (*submit_fn)(struct libusb_transfer *transfer);
+#define REAL_FUNCTIONS(X) \
+	X(libusb_close) \
+	X(libusb_claim_interface) \
+	X(libusb_submit_transfer)
 
-static submit_fn real_submit_cached;
+struct real_functions {
+#define X(name) __typeof__(&name) name;
+	REAL_FUNCTIONS(X)
+#undef X
+};
 
-static submit_fn as_submit_fn(void *symbol)
-{
-	submit_fn function;
-
-	_Static_assert(sizeof function == sizeof symbol, "function and object pointers differ in size");
-	memcpy(&function, &symbol, sizeof function);
-	return function;
-}
+static struct real_functions real_table;
+static pthread_once_t real_once = PTHREAD_ONCE_INIT;
 
 extern int LIBUSB_CALL shim_own_submit_transfer(struct libusb_transfer *transfer)
 	__attribute__((visibility("hidden")));
 
-static submit_fn real_submit(void)
+static void *find_real(const char *name)
 {
-	submit_fn function = __atomic_load_n(&real_submit_cached, __ATOMIC_ACQUIRE);
+	void *symbol = dlsym(RTLD_NEXT, name);
 
-	if (function)
-		return function;
-	function = as_submit_fn(dlsym(RTLD_NEXT, "libusb_submit_transfer"));
-	if (!function) {
+	if (!symbol) {
 		void *module = dlopen("libusb-1.0.so.0", RTLD_NOW | RTLD_GLOBAL);
 
 		if (module)
-			function = as_submit_fn(dlsym(module, "libusb_submit_transfer"));
+			symbol = dlsym(module, name);
 	}
-	if (!function || function == shim_own_submit_transfer) {
-		complain("libusb_submit_transfer", "the real function cannot be found");
+	if (!symbol) {
+		complain(name, "real function cannot be found");
 		abort();
 	}
-	__atomic_store_n(&real_submit_cached, function, __ATOMIC_RELEASE);
-	return function;
+	return symbol;
+}
+
+static void load_real(void)
+{
+	void *symbol;
+
+#define X(name) \
+	symbol = find_real(#name); \
+	_Static_assert(sizeof real_table.name == sizeof symbol, "function and object pointers differ in size"); \
+	memcpy(&real_table.name, &symbol, sizeof symbol);
+	REAL_FUNCTIONS(X)
+#undef X
+	if (real_table.libusb_submit_transfer == shim_own_submit_transfer) {
+		complain("libusb_submit_transfer", "real function cannot be found");
+		abort();
+	}
+}
+
+static const struct real_functions *real(void)
+{
+	pthread_once(&real_once, load_real);
+	return &real_table;
 }
 
 int bridge_usb_api_version(void)
@@ -160,6 +182,49 @@ void bridge_usb_read_counters(struct bridge_usb_counters *counters)
 	counters->raw_io_failed = 0;
 	counters->transfers_completed = read_count(&transfers_completed);
 	counters->transfers_failed = read_count(&transfers_failed);
+}
+
+int LIBUSB_CALL libusb_claim_interface(libusb_device_handle *dev_handle, int interface_number)
+{
+	int result = real()->libusb_claim_interface(dev_handle, interface_number);
+	int remembered = 0;
+
+	if (result == 0) {
+		pthread_mutex_lock(&shim_lock);
+		remembered = remember_claimed_interface(&claimed, dev_handle, interface_number);
+		pthread_mutex_unlock(&shim_lock);
+	}
+	if (remembered != 0)
+		complain("too many claimed interfaces", "one more is not reset before captures");
+	return result;
+}
+
+void LIBUSB_CALL libusb_close(libusb_device_handle *dev_handle)
+{
+	pthread_mutex_lock(&shim_lock);
+	forget_claimed_interfaces(&claimed, dev_handle);
+	pthread_mutex_unlock(&shim_lock);
+	real()->libusb_close(dev_handle);
+}
+
+const char *bridge_usb_reset_claimed_interfaces(void)
+{
+	struct claimed_interfaces now;
+	size_t i;
+
+	pthread_mutex_lock(&shim_lock);
+	now = claimed;
+	pthread_mutex_unlock(&shim_lock);
+
+	if (now.count == 0)
+		return libusb_error_name(LIBUSB_ERROR_NOT_FOUND);
+	for (i = 0; i < now.count; i++) {
+		int result = libusb_set_interface_alt_setting(now.entries[i].handle, now.entries[i].number, 0);
+
+		if (result != 0)
+			return libusb_error_name(result);
+	}
+	return NULL;
 }
 
 static int is_watched(libusb_device_handle *handle, uint8_t endpoint)
@@ -264,7 +329,7 @@ static void LIBUSB_CALL transfer_done(struct libusb_transfer *transfer)
 	driver_callback = unwrap_transfer(transfer, &was_wrapped);
 	if (!was_wrapped) {
 		count(&transfers_failed);
-		complain("a transfer completed that the shim did not submit", NULL);
+		complain("transfer completed that shim did not submit", NULL);
 		return;
 	}
 	count(&transfers_completed);
@@ -280,11 +345,11 @@ int LIBUSB_CALL libusb_submit_transfer(struct libusb_transfer *transfer)
 	int result;
 
 	if (transfer->type != LIBUSB_TRANSFER_TYPE_BULK || !is_watched(transfer->dev_handle, transfer->endpoint))
-		return real_submit()(transfer);
+		return real()->libusb_submit_transfer(transfer);
 
 	if (wrap_transfer(transfer) != 0)
 		return LIBUSB_ERROR_NO_MEM;
-	result = real_submit()(transfer);
+	result = real()->libusb_submit_transfer(transfer);
 	if (result != 0)
 		unwrap_transfer(transfer, &was_wrapped);
 	return result;
@@ -295,8 +360,10 @@ extern int LIBUSB_CALL shim_own_submit_transfer(struct libusb_transfer *transfer
 
 int bridge_usb_is_interposing(void)
 {
-	/* WHY: libusb_submit_transfer here binds to libusb when libusb comes first; the alias cannot. */
-	return as_submit_fn(dlsym(RTLD_DEFAULT, "libusb_submit_transfer")) == shim_own_submit_transfer;
+	void *first_in_search_order = dlsym(RTLD_DEFAULT, "libusb_submit_transfer");
+	__typeof__(&shim_own_submit_transfer) own = shim_own_submit_transfer;
+
+	return memcmp(&first_in_search_order, &own, sizeof first_in_search_order) == 0;
 }
 
 int bridge_usb_test_wrap_transfer(struct libusb_transfer *transfer)

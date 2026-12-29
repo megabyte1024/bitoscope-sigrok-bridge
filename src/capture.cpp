@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -28,14 +29,20 @@
 
 #include <bridge_usb/bridge_usb.h>
 
+#include "bitoscope_driver_cpp.h"
 #include "bridge_device.h"
 #include "capture_rules.h"
-#include "core_keeper.h"
 #include "device_scan.h"
+#include "numbers_as_text.h"
 #include "sigrok_context.h"
 #include "threshold.h"
 
+namespace plugin = bitoscope::plugin;
+
 namespace sigrok_bridge {
+
+using bitoscope::display_text::withThousands;
+using bitoscope::display_text::withThousandsSigned;
 
 namespace {
 
@@ -77,8 +84,8 @@ bool readUint64(const BridgeDevice& device, uint32_t key, uint64_t& value) {
 }
 
 std::string limitNotCleared(const char* name, uint64_t limit) {
-  return std::string("libsigrok holds a ") + name + " of " + std::to_string(limit) +
-         " on the device, which the bridge cannot clear (sr_config_set() does not take 0)";
+  return std::format("libsigrok holds {} of {} on device, which bridge cannot clear (sr_config_set() does not take 0)",
+                     name, withThousands(limit));
 }
 
 std::string timeLimitInForce(const BridgeDevice& device) {
@@ -105,35 +112,35 @@ std::string configureDevice(BridgeDevice& device, const bitoscope_capture& captu
     const bool wanted =
         channelEnabledInCapture(channel->type == SR_CHANNEL_LOGIC, channel->index, capture.channel_mask);
     if (sr_dev_channel_enable(channel, wanted ? TRUE : FALSE) != SR_OK) {
-      return std::string("cannot ") + (wanted ? "enable" : "disable") + " the device's channel " +
-             (channel->name != nullptr ? channel->name : "?");
+      return std::format("cannot {} device's channel {}", wanted ? "enable" : "disable",
+                         channel->name != nullptr ? channel->name : "?");
     }
     if (wanted) {
       enabledMask |= uint32_t{1} << channel->index;
     }
   }
   if (enabledMask != capture.channel_mask) {
-    return "the device has the channels " + hexMask(enabledMask) + " of the capture's " +
-           hexMask(capture.channel_mask) + " only";
+    return std::format("device has channels {} of capture's {} only", hexMask(enabledMask),
+                       hexMask(capture.channel_mask));
   }
 
   const uint64_t rateHz = capture.sample_rate_milli_hz / kMilliHertzPerHertz;
   if (sr_config_set(sdi, nullptr, SR_CONF_SAMPLERATE, g_variant_new_uint64(rateHz)) != SR_OK) {
-    return "cannot set the sample rate of " + std::to_string(rateHz) + " Hz";
+    return std::format("cannot set sample rate of {} Hz", withThousands(rateHz));
   }
   uint64_t actualRateHz = 0;
   if (readUint64(device, SR_CONF_SAMPLERATE, actualRateHz) && actualRateHz != rateHz) {
-    return "the device took a sample rate of " + std::to_string(actualRateHz) + " Hz in place of " +
-           std::to_string(rateHz) + " Hz";
+    return std::format("device took sample rate of {} Hz in place of {} Hz", withThousands(actualRateHz),
+                       withThousands(rateHz));
   }
 
   if (applyThreshold(device, capture) != SR_OK) {
-    return "cannot set the threshold";
+    return "cannot set threshold";
   }
 
   if (can(device, SR_CONF_CONTINUOUS, kCanSet) &&
       sr_config_set(sdi, nullptr, SR_CONF_CONTINUOUS, g_variant_new_boolean(TRUE)) != SR_OK) {
-    return "cannot set the device to stream (SR_CONF_CONTINUOUS)";
+    return "cannot set device to stream (SR_CONF_CONTINUOUS)";
   }
 
   if (std::string failed = applySampleLimit(device, capture.sample_limit, driverEnds); !failed.empty()) {
@@ -141,7 +148,7 @@ std::string configureDevice(BridgeDevice& device, const bitoscope_capture& captu
   }
   if (can(device, SR_CONF_LIMIT_FRAMES, kCanSet) &&
       sr_config_set(sdi, nullptr, SR_CONF_LIMIT_FRAMES, g_variant_new_uint64(0)) != SR_OK) {
-    return "cannot clear the device's frame limit";
+    return "cannot clear device's frame limit";
   }
 
   if (std::string_view(device.driver->name) == "demo") {
@@ -154,7 +161,7 @@ std::string configureDevice(BridgeDevice& device, const bitoscope_capture& captu
     }
     if (logicGroup == nullptr ||
         sr_config_set(sdi, logicGroup, SR_CONF_PATTERN_MODE, g_variant_new_string("incremental")) != SR_OK) {
-      return "cannot set the demo device's pattern to incremental";
+      return "cannot set demo device's pattern to incremental";
     }
   }
   return {};
@@ -169,9 +176,8 @@ struct Session {
     std::string neverStop;
     testNeverStop = readEnvironment("BITOSCOPE_SIGROK_BRIDGE_TEST_NEVER_STOP", neverStop) && neverStop == "1";
     if (testNeverStop) {
-      bitoscope_log(BITOSCOPE_LOG_WARNING,
-                    "TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_NEVER_STOP is set: the bridge will not stop this "
-                    "capture's libsigrok session, as if the driver ignored the stop");
+      plugin::log(plugin::LogLevel::warning, "TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_NEVER_STOP is set: bridge will "
+                  "not stop this capture's libsigrok session, as if driver ignored stop");
     }
   }
   Session(const Session&) = delete;
@@ -230,8 +236,8 @@ void tick(Session& session) noexcept {
       if (!session.testNeverStop) {
         sr_session_stop(session.session);
       } else {
-        bitoscope_log(BITOSCOPE_LOG_WARNING,
-                      "TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_NEVER_STOP: the session is not stopped now");
+        plugin::log(plugin::LogLevel::warning, "TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_NEVER_STOP: session is not "
+                    "stopped now");
       }
       break;
     case TickAction::kAbandonSession:
@@ -320,19 +326,19 @@ std::string Session::start(bool& acquisitionStartFailed) {
   }
   if (sr_session_new(sigrok, &session) != SR_OK) {
     session = nullptr;
-    return "cannot make a libsigrok session";
+    return "cannot make libsigrok session";
   }
   if (sr_session_dev_add(session, device.sdi) != SR_OK) {
-    return "cannot add the device to the libsigrok session";
+    return "cannot add device to libsigrok session";
   }
   if (sr_session_datafeed_callback_add(session, onDatafeed, this) != SR_OK ||
       sr_session_stopped_callback_set(session, onStopped, this) != SR_OK) {
-    return "cannot listen to the libsigrok session";
+    return "cannot listen to libsigrok session";
   }
   rules.usbFailuresAtStart(bridge_usb_failed_transfer_count());
   if (sr_session_start(session) != SR_OK) {
     acquisitionStartFailed = true;
-    return "libsigrok could not start the acquisition";
+    return "libsigrok could not start acquisition";
   }
   startedMs = nowMs();
   rules.sessionStarted(startedMs);
@@ -402,20 +408,15 @@ void logRawIo(const BridgeDevice& device, const bridge_usb_counters& before) {
   const unsigned endpoint = device.row->sampleEndpoint;
   const bridge_usb_counters after = usbCounters();
   if (after.raw_io_enabled != before.raw_io_enabled) {
-    bitoscope_log(BITOSCOPE_LOG_INFO, "%s: WinUSB RAW_IO is on for the sample endpoint 0x%02x",
-                  device.id.c_str(), endpoint);
+    plugin::log(plugin::LogLevel::info, "{}: WinUSB RAW_IO is on for sample endpoint 0x{:02x}", device.id, endpoint);
   }
   if (after.raw_io_failed != before.raw_io_failed) {
-    bitoscope_log(BITOSCOPE_LOG_WARNING,
-                  "%s: WinUSB RAW_IO could not be switched on for the sample endpoint 0x%02x: the device may "
-                  "overflow, and its captures then fail",
-                  device.id.c_str(), endpoint);
+    plugin::log(plugin::LogLevel::warning, "{}: WinUSB RAW_IO could not be switched on for sample endpoint 0x{:02x}: "
+                "device may overflow, and its captures then fail", device.id, endpoint);
   }
   if (usbRawIoOffForTest()) {
-    bitoscope_log(BITOSCOPE_LOG_WARNING,
-                  "TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_NO_RAW_IO is set: %s captures WITHOUT WinUSB RAW_IO "
-                  "on its sample endpoint 0x%02x",
-                  device.id.c_str(), endpoint);
+    plugin::log(plugin::LogLevel::warning, "TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_NO_RAW_IO is set: {} captures "
+                "WITHOUT WinUSB RAW_IO on its sample endpoint 0x{:02x}", device.id, endpoint);
   }
 #else
   (void)device;
@@ -439,13 +440,19 @@ StartAttempt startAttempt(BridgeDevice& device, const bitoscope_capture& capture
   };
   clearLastSigrokError();
   if (device.sdi == nullptr) {
-    failedAt(StartStage::kNotConnected, "the device is no longer connected");
+    failedAt(StartStage::kNotConnected, "device is no longer connected");
     return attempt;
   }
   const bridge_usb_counters usbBeforeOpen = usbCounters();
   if (openDevice(device) != SR_OK) {
-    failedAt(StartStage::kOpen, "cannot open the device");
+    failedAt(StartStage::kOpen, "cannot open device");
     return attempt;
+  }
+  if (device.row != nullptr && device.row->resetInterfaceBeforeCapture) {
+    if (const char* error = bridge_usb_reset_claimed_interfaces(); error != nullptr) {
+      failedAt(StartStage::kSetUp, std::format("cannot reset USB interface of device: {}", error));
+      return attempt;
+    }
   }
   logRawIo(device, usbBeforeOpen);
   if (std::string what = configureDevice(device, capture, attempt.driverEnds); !what.empty()) {
@@ -465,7 +472,7 @@ StartAttempt startAttempt(BridgeDevice& device, const bitoscope_capture& capture
   return attempt;
 }
 
-CoreKeeper makeCoreKeeper(const BridgeDevice& device) {
+std::optional<plugin::CoreKeeper> coreKeeperFor(const BridgeDevice& device) {
   bool wanted = device.row != nullptr && device.row->keepCoreAwake;
 #ifndef _WIN32
   std::string optIn;
@@ -474,20 +481,18 @@ CoreKeeper makeCoreKeeper(const BridgeDevice& device) {
   std::string hookText;
   const bool hookOff = readEnvironment("BITOSCOPE_SIGROK_BRIDGE_TEST_NO_KEEP_AWAKE", hookText) && hookText == "1";
   if (wanted && hookOff) {
-    bitoscope_log(BITOSCOPE_LOG_WARNING,
-                  "TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_NO_KEEP_AWAKE is set: no core is kept awake during "
-                  "this capture of %s, though its row asks for one",
-                  device.id.c_str());
+    plugin::log(plugin::LogLevel::warning, "TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_NO_KEEP_AWAKE is set: no core is "
+                "kept awake during this capture of {}, though its row asks for one", device.id);
   } else if (wanted) {
-    bitoscope_log(BITOSCOPE_LOG_INFO,
-                  "%s: one core is kept awake by a thread of the lowest priority while the capture runs",
-                  device.id.c_str());
+    plugin::log(plugin::LogLevel::info, "{}: one core is kept awake by thread of lowest priority while capture runs",
+                device.id);
   }
-  return CoreKeeper(wanted && !hookOff);
+  if (!wanted || hookOff) return std::nullopt;
+  return std::optional<plugin::CoreKeeper>(std::in_place);
 }
 
 CaptureResult runCapture(BridgeDevice& device, const bitoscope_capture& capture, bitoscope_sink* sink) {
-  const CoreKeeper coreKeeper = makeCoreKeeper(device);
+  const std::optional<plugin::CoreKeeper> coreKeeper = coreKeeperFor(device);
   std::unique_lock lock(sigrokMutex());
 
   StartAttempt attempt = startAttempt(device, capture, sink);
@@ -497,10 +502,9 @@ CaptureResult runCapture(BridgeDevice& device, const bitoscope_capture& capture,
   std::unique_ptr<Session> session = std::move(attempt.session);
   const bool driverEnds = attempt.driverEnds;
   const bridge_usb_counters usbAtStart = attempt.usbAtStart;
-  bitoscope_log(BITOSCOPE_LOG_INFO, "capturing from %s: channels %s at %llu Hz%s", device.id.c_str(),
-                hexMask(capture.channel_mask).c_str(),
-                static_cast<unsigned long long>(capture.sample_rate_milli_hz / kMilliHertzPerHertz),
-                driverEnds ? "; the driver has the sample limit and ends the session itself" : "");
+  plugin::log(plugin::LogLevel::info, "capturing from {}: channels {} at {} Hz{}", device.id,
+              hexMask(capture.channel_mask), withThousands(capture.sample_rate_milli_hz / kMilliHertzPerHertz),
+              driverEnds ? "; driver has sample limit and ends session itself" : "");
   lock.unlock();
   session->run();
 
@@ -509,25 +513,20 @@ CaptureResult runCapture(BridgeDevice& device, const bitoscope_capture& capture,
     const uint64_t completed = usbAtEnd.transfers_completed - usbAtStart.transfers_completed;
     const uint64_t failed = usbAtEnd.transfers_failed - usbAtStart.transfers_failed;
     if (failed == 0) {
-      bitoscope_log(BITOSCOPE_LOG_INFO,
-                    "capture from %s: %llu USB sample transfers completed, and none was lost", device.id.c_str(),
-                    static_cast<unsigned long long>(completed));
+      plugin::log(plugin::LogLevel::info, "capture from {}: {} USB sample transfers completed, and none was lost",
+                  device.id, withThousands(completed));
     } else {
-      bitoscope_log(BITOSCOPE_LOG_WARNING,
-                    "capture from %s: %llu USB sample transfers completed, %llu of them failed", device.id.c_str(),
-                    static_cast<unsigned long long>(completed), static_cast<unsigned long long>(failed));
+      plugin::log(plugin::LogLevel::warning, "capture from {}: {} USB sample transfers completed, {} of them failed",
+                  device.id, withThousands(completed), withThousands(failed));
     }
   }
 
   CaptureResult result = session->rules.result(session->sigrokError);
   if (result.succeeded) {
     const int64_t decidedMs = session->decidedMs != 0 ? session->decidedMs : nowMs();
-    bitoscope_log(BITOSCOPE_LOG_INFO,
-                  "capture from %s is over: %s. %llu samples written in %lld ms, not counting a last write "
-                  "that the STOP or the limit cut",
-                  device.id.c_str(), endingText(result).c_str(),
-                  static_cast<unsigned long long>(session->rules.samplesWritten()),
-                  static_cast<long long>(decidedMs - session->startedMs));
+    plugin::log(plugin::LogLevel::info, "capture from {} is over: {}. {} samples written in {} ms, not counting last "
+                "write that STOP or limit cut", device.id, endingText(result),
+                withThousands(session->rules.samplesWritten()), withThousandsSigned(decidedMs - session->startedMs));
   }
   session->close();
   if (result.sessionAbandoned) {
@@ -570,9 +569,8 @@ std::string applySampleLimit(BridgeDevice& device, uint64_t captureSampleLimit, 
   const bool rowStopped =
       readEnvironment("BITOSCOPE_SIGROK_BRIDGE_TEST_STOP_AT_LIMIT", stopAtLimit) && stopAtLimit == "1";
   if (rowStopped) {
-    bitoscope_log(BITOSCOPE_LOG_WARNING,
-                  "TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_STOP_AT_LIMIT is set: the driver is not given the "
-                  "capture's sample limit to end by, and the bridge stops the session");
+    plugin::log(plugin::LogLevel::warning, "TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_STOP_AT_LIMIT is set: driver is not "
+                "given capture's sample limit to end by, and bridge stops session");
   }
   facts.rowEndsAtSampleLimit = device.row != nullptr && device.row->endsAtSampleLimit && !rowStopped;
   facts.captureSampleLimit = captureSampleLimit;
@@ -585,23 +583,22 @@ std::string applySampleLimit(BridgeDevice& device, uint64_t captureSampleLimit, 
   const SampleLimitPlan plan = planSampleLimit(facts);
   switch (plan.action) {
     case SampleLimitPlan::Action::kRefuse:
-      return facts.testLimit != 0 ? std::string("TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_LIMIT_SAMPLES: the "
-                                                "device cannot be given a sample limit")
+      return facts.testLimit != 0 ? std::string("TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_LIMIT_SAMPLES: "
+                                                "device cannot be given sample limit")
                                   : limitNotCleared("sample limit", plan.samples);
     case SampleLimitPlan::Action::kSet: {
       GVariant* limit = g_variant_new_uint64(plan.samples);
       if (sr_config_set(device.sdi, nullptr, SR_CONF_LIMIT_SAMPLES, limit) != SR_OK) {
-        return "cannot give the device its sample limit of " + std::to_string(plan.samples);
+        return std::format("cannot give device its sample limit of {}", withThousands(plan.samples));
       }
       uint64_t taken = 0;
       if (readUint64(device, SR_CONF_LIMIT_SAMPLES, taken) && taken != plan.samples) {
-        return "the device took a sample limit of " + std::to_string(taken) + " in place of " +
-               std::to_string(plan.samples);
+        return std::format("device took sample limit of {} in place of {}", withThousands(taken),
+                           withThousands(plan.samples));
       }
       if (facts.testLimit != 0) {
-        bitoscope_log(BITOSCOPE_LOG_WARNING,
-                      "TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_LIMIT_SAMPLES: libsigrok's sample limit is %llu",
-                      static_cast<unsigned long long>(plan.samples));
+        plugin::log(plugin::LogLevel::warning, "TEST HOOK BITOSCOPE_SIGROK_BRIDGE_TEST_LIMIT_SAMPLES: libsigrok's "
+                    "sample limit is {}", withThousands(plan.samples));
       }
       break;
     }
@@ -698,7 +695,7 @@ void captureSamples(void* session, const bitoscope_capture* capture, bitoscope_s
         bitoscope_fail_capture(sink, step.text.c_str());
         break;
       case EndStep::Kind::kLogError:
-        bitoscope_log(BITOSCOPE_LOG_ERROR, "%s", step.text.c_str());
+        plugin::log(plugin::LogLevel::error, "{}", step.text);
         break;
     }
   }

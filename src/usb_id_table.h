@@ -29,6 +29,7 @@ struct DriverRow {
   bool endsAtSampleLimit = false;
   uint8_t sampleEndpoint = 0;
   bool keepCoreAwake = false;
+  bool resetInterfaceBeforeCapture = false;
   const char* firmwareUploadedLine = nullptr;
 };
 

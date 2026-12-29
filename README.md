@@ -1,17 +1,17 @@
 # sigrok USB driver bridge for bitoscope
 
-Driver for the USB logic analyzers supported by
-[libsigrok](https://sigrok.org/wiki/Libsigrok), for use with the bitoscope host.
+Driver for USB logic analyzers supported by [libsigrok](https://sigrok.org/wiki/Libsigrok) (see "Supported
+devices"), for use with the bitoscope host.
 
 The driver is installed and updated independently of bitoscope: at start-up the application and the
-driver negotiate the protocol version, so older and newer versions work together.
+driver negotiate the protocol version, so older and newer versions can work together.
 
 **The only tested logic analyzer is one of the FX2 logic analyzers. No other logic
 analyzer supported by libsigrok is tested.**
 
 ## Features
 
-- bitoscope can work with the USB logic analyzers that libsigrok supports.
+- bitoscope can work with the USB logic analyzers of the table below, through their libsigrok drivers.
 
 ### Supported devices
 
@@ -28,11 +28,12 @@ analyzer supported by libsigrok is tested.**
 
 Linux and Windows; macOS is not supported yet.
 
-- CMake 3.30 or newer. KDE neon's own CMake is new enough; Ubuntu 24.04's own `cmake` package (3.28) is not,
-  there install a newer one, for example with `sudo snap install cmake --classic`
-- A C++23 compiler: GCC 13 or newer on Linux, MSVC from Visual Studio 2022 (or its Build Tools, with
+- CMake 3.30 or newer. KDE neon's own CMake is new enough; Ubuntu 24.04's own `cmake` package (3.28) is not:
+  there leave `cmake` out of the `apt` command below, or it is found first, and install a newer one, for example with
+  `sudo snap install cmake --classic`
+- A C++23 compiler: GCC 13 or newer on Linux, MSVC from Visual Studio 2022 or newer (or its Build Tools, with
   the "Desktop development with C++" workload) on Windows
-- Git, to fetch libsigrok and Cap'n Proto
+- Git, to fetch libsigrok and Cap'n Proto, and curl, to fetch firmware
 - glib, libzip and libusb-1.0
 
 ### Linux
@@ -40,20 +41,24 @@ Linux and Windows; macOS is not supported yet.
 Package names are Debian/Ubuntu ones:
 
 ```sh
-sudo apt install build-essential cmake git autoconf automake libtool pkg-config libglib2.0-dev libzip-dev libusb-1.0-0-dev
+sudo apt install build-essential cmake git curl autoconf automake libtool pkg-config libglib2.0-dev libzip-dev \
+  libusb-1.0-0-dev
 ```
 
 ### Windows
 
 glib, libzip and libusb come from [vcpkg](https://github.com/microsoft/vcpkg), installed into `C:\vcpkg`;
-`scripts\install_msvc_dlls.cmd` (see How to compile) installs the three into the clone. libsigrok is built with [MSYS2](https://www.msys2.org), installed
-into `C:\msys64`, in its UCRT64 environment. The same in Command Prompt and PowerShell:
+`scripts\install_msvc_dlls.cmd` (see How to compile) installs the three into the clone. libsigrok is built with
+[MSYS2](https://www.msys2.org), installed into `C:\msys64`, in its UCRT64 environment. The same in Command Prompt and
+PowerShell:
 
 ```bat
 git clone https://github.com/microsoft/vcpkg.git C:\vcpkg
 C:\vcpkg\bootstrap-vcpkg.bat
 C:\msys64\usr\bin\bash.exe -lc "pacman -S --needed --noconfirm base-devel mingw-w64-ucrt-x86_64-{gcc,autotools,pkgconf,tools-git,ntldd}"
 ```
+
+The device needs the WinUSB driver (Zadig, for example).
 
 ## How to compile
 
@@ -96,13 +101,29 @@ cmake --install build --prefix /path/to/bitoscope_gui_folder
 
 On Windows add `--config Release`.
 
-It installs the driver executable, the USB shim, libsigrok with its libraries and the firmware (if
-fetched) into `drivers/` under the prefix, and nothing else (no debug symbols or import libraries).
+It installs the driver executable, the USB shim, libsigrok (on Windows with the libraries it needs) and the
+firmware (if fetched) into `drivers/` under the prefix, and nothing else (no debug symbols or import libraries).
 
-Firmware is looked up in the folder named by `SIGROK_FIRMWARE_DIR`, then in `sigrok-firmware/`
-beside the driver, then, on Linux, in `/usr/local/share/sigrok-firmware` and
-`/usr/share/sigrok-firmware`. On Linux the device's USB node must be readable (udev rules, for
-example those of the `libsigrok-dev` and `sigrok-firmware-fx2lafw` packages).
+### Firmware
+
+`scripts/fetch_sigrok_firmware.sh` fetches the firmware of the FX2 logic analyzers (`fx2lafw`). `greatfet` needs none. The
+devices of the other drivers need firmware and FPGA files of their own, which are not fetched: see the pages of these
+devices in the [sigrok wiki](https://sigrok.org/wiki/Supported_hardware).
+
+Firmware is looked up in the folder named by `SIGROK_FIRMWARE_DIR`, else in `sigrok-firmware/` beside the
+driver, else on Linux in `/usr/local/share/sigrok-firmware` or `/usr/share/sigrok-firmware`, on Windows in
+`share\sigrok-firmware` of an installed PulseView. libsigrok itself also looks in `~/.local/share/sigrok-firmware`.
+
+### Linux permissions
+
+Your user needs access to the device. From the repository folder, once libsigrok is built:
+
+```sh
+sudo cp third_party/libsigrok/contrib/60-libsigrok.rules third_party/libsigrok/contrib/61-libsigrok-uaccess.rules /etc/udev/rules.d/
+sudo udevadm control --reload
+```
+
+Then plug the device in again.
 
 ## Output
 

@@ -36,7 +36,7 @@ uint64_t fx2lafwCeilingHz(uint32_t selectedChannels, uint32_t totalChannels) {
 
 const char* fx2lafwStartRefusal(uint32_t channelMask, uint64_t rateHz) {
   if ((channelMask & kFx2lafwChannels8To15Mask) != 0 && rateHz > kFx2lafwWideMaxHz) {
-    return "fx2lafw: a capture that includes any of channels 8-15 cannot run above 12 MHz";
+    return "fx2lafw: capture that includes any of channels 8-15 cannot run above 12 MHz";
   }
   return nullptr;
 }
@@ -56,7 +56,8 @@ constexpr DriverRow kRows[] = {
      .startRefusal = fx2lafwStartRefusal,
      .endsAtSampleLimit = false,
      .sampleEndpoint = kFx2lafwSampleEndpoint,
-     .keepCoreAwake = true},
+     .keepCoreAwake = true,
+     .resetInterfaceBeforeCapture = true},
     {.driver = "kingst-la2016",
      .usbIds = kKingstLa2016Ids,
      .genericName = "Kingst logic analyzer (sigrok)",
@@ -71,7 +72,6 @@ constexpr DriverRow kRows[] = {
      .usbInterface = 0,
      .endsAtSampleLimit = false,
      .sampleEndpoint = kSaleaeLogic16SampleEndpoint},
-    // WHY: Its scan loads firmware into every Logic Pro without it before conn applies: all of them enumerate again.
     {.driver = "saleae-logic-pro",
      .usbIds = kSaleaeLogicProIds,
      .genericName = "Saleae Logic Pro 16 (sigrok)",
@@ -85,7 +85,6 @@ constexpr DriverRow kRows[] = {
      .usbInterface = 0,
      .endsAtSampleLimit = false,
      .sampleEndpoint = kDslogicSampleEndpoint},
-    // WHY: Its scan with conn takes whatever device sits at that address: scan it for these USB ids only.
     {.driver = "greatfet", .usbIds = kGreatfetIds, .genericName = "GreatFET (sigrok)", .usbInterface = 1},
 };
 

@@ -6,10 +6,14 @@
 
 #include <cmath>
 #include <cstdio>
+#include <format>
 
 #include <libsigrok/libsigrok.h>
 
+#include "bitoscope_plugin_common_cpp.h"
 #include "bridge_device.h"
+
+namespace plugin = bitoscope::plugin;
 
 namespace sigrok_bridge {
 
@@ -152,7 +156,7 @@ bool describeVoltageTuples(GVariant* list, GVariant* current, ThresholdDescripti
     }
   } else {
     for (const auto& tuple : tuples) {
-      out.itemNames.push_back(formatVolts(tuple.first) + " V / " + formatVolts(tuple.second) + " V");
+      out.itemNames.push_back(std::format("{} V / {} V", formatVolts(tuple.first), formatVolts(tuple.second)));
     }
   }
   out.setting.tuples = tuples;
@@ -204,8 +208,7 @@ bool queryThreshold(const BridgeDevice& device, ThresholdKind kind, ThresholdDes
   const char* keyName = info != nullptr ? info->id : "?";
   GVariant* list = nullptr;
   if (sr_config_list(device.driver, device.sdi, nullptr, key, &list) != SR_OK || list == nullptr) {
-    bitoscope_log(BITOSCOPE_LOG_INFO, "%s: no threshold from %s: its list needs the device open",
-                  device.id.c_str(), keyName);
+    plugin::log(plugin::LogLevel::info, "{}: no threshold from {}: its list needs device open", device.id, keyName);
     return false;
   }
   GVariant* current = nullptr;
@@ -218,8 +221,7 @@ bool queryThreshold(const BridgeDevice& device, ThresholdKind kind, ThresholdDes
   }
   g_variant_unref(list);
   if (!described) {
-    bitoscope_log(BITOSCOPE_LOG_INFO, "%s: no threshold from %s: its list is not usable", device.id.c_str(),
-                  keyName);
+    plugin::log(plugin::LogLevel::info, "{}: no threshold from {}: its list is not usable", device.id, keyName);
   }
   return described;
 }
