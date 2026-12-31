@@ -4,7 +4,6 @@
 
 #include "ipc_capnp_boundary.h"
 
-#include <array>
 #include <cstring>
 #include <exception>
 #include <format>
@@ -15,31 +14,7 @@
 #include <kj/exception.h>
 #include <kj/io.h>
 
-namespace bitoscope::ipc {
-
-std::string_view toString(DecodeErrorKind kind) {
-  switch (kind) {
-    case DecodeErrorKind::empty:
-      return "empty";
-    case DecodeErrorKind::notWholeWords:
-      return "not whole words";
-    case DecodeErrorKind::malformed:
-      return "malformed";
-    case DecodeErrorKind::trailingBytes:
-      return "trailing bytes";
-    case DecodeErrorKind::noMessage:
-      return "no message";
-    case DecodeErrorKind::unknownMember:
-      return "unknown member";
-    case DecodeErrorKind::missingField:
-      return "missing field";
-    case DecodeErrorKind::unknownEnum:
-      return "unknown enum value";
-  }
-  return "unknown error kind";
-}
-
-}
+#include "ipc_capnp_builder.h"
 
 namespace bitoscope::ipc::detail {
 
@@ -51,54 +26,6 @@ class NoStackTraceCallback final : public kj::ExceptionCallback {
 };
 
 DecodeError malformed(std::string message) { return DecodeError{DecodeErrorKind::malformed, std::move(message), {}, 0}; }
-
-constexpr std::size_t kReusedSegmentWords = 65536;
-static_assert(kReusedSegmentWords >= capnp::SUGGESTED_FIRST_SEGMENT_WORDS);
-
-struct ReusedSegment {
-  kj::Array<capnp::word> words;
-  bool busy = false;
-};
-
-kj::Array<capnp::word> wordsOfZeros(std::size_t count) {
-  auto words = kj::heapArray<capnp::word>(count);
-  std::memset(words.begin(), 0, words.size() * sizeof(capnp::word));
-  return words;
-}
-
-thread_local std::array<ReusedSegment, 2> tReused;
-
-class PooledBuilder {
- public:
-  PooledBuilder() {
-    for (ReusedSegment& segment : tReused) {
-      if (!segment.busy) {
-        held_ = &segment;
-        break;
-      }
-    }
-    if (held_ == nullptr) {
-      message_.emplace();
-      return;
-    }
-    if (held_->words == nullptr) {
-      held_->words = wordsOfZeros(kReusedSegmentWords);
-    }
-    message_.emplace(held_->words.asPtr());
-    held_->busy = true;
-  }
-  ~PooledBuilder() {
-    if (held_ != nullptr) held_->busy = false;
-  }
-  PooledBuilder(const PooledBuilder&) = delete;
-  PooledBuilder& operator=(const PooledBuilder&) = delete;
-
-  capnp::MessageBuilder& get() { return *message_; }
-
- private:
-  ReusedSegment* held_ = nullptr;
-  std::optional<capnp::MallocMessageBuilder> message_;
-};
 
 Frame framed(capnp::MessageBuilder& message) {
   Frame frame(serializedBytes(message));
@@ -172,7 +99,7 @@ void serializeInto(capnp::MessageBuilder& message, std::span<uint8_t> out) {
 
 std::expected<std::vector<uint8_t>, std::string> buildMessage(const MessageBuildFn& build) {
   return guarded([&] {
-    PooledBuilder message;
+    ReusedBuilder message;
     build(message.get());
     std::vector<uint8_t> out(serializedBytes(message.get()));
     serializeInto(message.get(), out);
@@ -182,18 +109,8 @@ std::expected<std::vector<uint8_t>, std::string> buildMessage(const MessageBuild
 
 std::expected<Frame, std::string> buildFrame(const MessageBuildFn& build) {
   return guarded([&] {
-    PooledBuilder message;
+    ReusedBuilder message;
     build(message.get());
-    return framed(message.get());
-  });
-}
-
-std::expected<Frame, std::string> buildFrame(const MessageBuildFn& inner, const NestedBuildFn& build) {
-  return guarded([&] {
-    PooledBuilder payload;
-    inner(payload.get());
-    PooledBuilder message;
-    build(message.get(), payload.get());
     return framed(message.get());
   });
 }

@@ -29,7 +29,8 @@ class LaRuntime final : public FacetHandler {
 
   FacetAnswer handle(std::span<const uint8_t> payload) override;
 
-  bool capturing() const override { return run_ != nullptr; }
+  bool capturing() const override;
+  std::optional<std::string> unfinishedCapture() const override;
 
   std::expected<void, ApplyRefusal> apply(std::span<const ipc::props::PropertyValue> values, bool capturing) override;
 

@@ -15,59 +15,10 @@
 #include <string_view>
 #include <vector>
 
-#include "usb_inventory.h"
-#include "usb_stream_transport.h"
+#include "bitoscope_driver_usb_access.h"
+
 
 namespace bitoscope::plugin_c_sdk {
-
-enum class UsbCallKind { ok, access, busy, noDevice, notFound, timeout, halted, notSupported, other };
-
-struct UsbCall {
-  UsbCallKind kind = UsbCallKind::ok;
-  std::string name;
-  size_t transferred = 0;
-};
-
-enum class UsbLinkSpeed { unknown, low, full, high, super, superPlus };
-
-enum class UsbStringKind { manufacturer, product, serialNumber };
-
-struct UsbSetup {
-  uint8_t requestType = 0;
-  uint8_t request = 0;
-  uint16_t value = 0;
-  uint16_t index = 0;
-};
-
-class UsbDeviceSystem {
- public:
-  virtual ~UsbDeviceSystem() = default;
-  virtual std::expected<std::vector<UsbDeviceRecord>, UsbCall> list() = 0;
-  virtual UsbCall open(size_t listed) = 0;
-  virtual UsbCall claim(uint8_t interfaceNumber) = 0;
-  virtual void release(uint8_t interfaceNumber) = 0;
-  virtual void close() = 0;
-  virtual UsbLinkSpeed speed() = 0;
-  virtual std::expected<UsbStrings, UsbCall> strings(size_t listed);
-  virtual std::expected<std::string, UsbCall> string(UsbStringKind kind);
-  virtual UsbCall bulk(uint8_t endpoint, std::span<uint8_t> data, uint32_t timeoutMs) = 0;
-  virtual UsbCall control(const UsbSetup& setup, std::span<uint8_t> data, uint32_t timeoutMs) = 0;
-  virtual UsbCall clearHalt(uint8_t endpoint) = 0;
-  virtual std::unique_ptr<UsbStreamTransport> streamTransport([[maybe_unused]] uint8_t endpoint) { return nullptr; }
-  virtual void* libusbContext() { return nullptr; }
-  virtual void* libusbHandle() { return nullptr; }
-};
-
-using UsbDeviceSystemFactory = std::function<std::expected<std::unique_ptr<UsbDeviceSystem>, UsbCall>()>;
-
-struct UsbPlace {
-  uint16_t vendorId = 0;
-  uint16_t productId = 0;
-  uint8_t interfaceNumber = 0;
-  uint8_t bus = 0;
-  uint8_t address = 0;
-  std::vector<uint8_t> ports;
-};
 
 enum class UsbOpenKind { shared, exclusive };
 
@@ -100,8 +51,6 @@ std::string usbSubject(const UsbPlace& place);
 UsbOpenFailure usbOpenFailureOf(const UsbCall& call, const UsbPlace& place, const UsbPlatformRules& rules);
 
 UsbOpenFailure usbClaimFailureOf(const UsbCall& call, const UsbPlace& place);
-
-std::optional<size_t> listedAt(std::span<const UsbDeviceRecord> listed, const UsbPlace& place);
 
 class OpenedUsbDevice {
  public:

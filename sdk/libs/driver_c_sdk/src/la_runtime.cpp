@@ -23,7 +23,6 @@
 #include <vector>
 
 #include "device_bytes.h"
-#include "display_text.h"
 #include "generic_facet.h"
 #include "facet_properties.h"
 #include "frame_output.h"
@@ -80,7 +79,7 @@ int over(bitoscope_sink& sink) {
 }
 
 int failDelivery(bitoscope_sink& sink, std::string message, bool markRing) {
-  if (markRing) (void)sink.ring->failCapture(sink.captureId, sink.next, 0, display_text::asciiText(message));
+  if (markRing) (void)sink.ring->failCapture(sink.captureId, sink.next, 0, message);
   logLine(ipc::LogLevel::error, std::format("capture failed: {}", message));
   sink.failure = std::move(message);
   return over(sink);
@@ -328,7 +327,7 @@ namespace {
 
 constexpr std::chrono::milliseconds kStopLimit{BITOSCOPE_STOP_LIMIT_MS};
 static_assert(kEndLimit >= kStopLimit, "capture function has its stop limit also when host has gone");
-constexpr const char* kStuckRefusal = "START refused: capture function of earlier capture has not returned since its STOP";
+constexpr const char* kUnfinishedCapture = "capture function of earlier capture has not returned since its STOP";
 
 std::string stopLimitText() {
   return std::format("capture function did not return within {} ms of STOP", withThousands(BITOSCOPE_STOP_LIMIT_MS));
@@ -410,6 +409,13 @@ LaRuntime::LaRuntime(const LogicAnalyzerRegistration& registration,
 
 LaRuntime::~LaRuntime() { abandon(); }
 
+bool LaRuntime::capturing() const { return run_ != nullptr; }
+
+std::optional<std::string> LaRuntime::unfinishedCapture() const {
+  if (stuck_ == nullptr || stuck_->hasReturned()) return std::nullopt;
+  return kUnfinishedCapture;
+}
+
 std::expected<void, ApplyRefusal> LaRuntime::apply(std::span<const ipc::props::PropertyValue> values, bool capturing) {
   if (!capturing) return {};
   return applyThrough(registration_.applyDuringCapture, registration_.session, values);
@@ -485,7 +491,7 @@ void runCapture(const LogicAnalyzerRegistration& la, bitoscope_sink& sink, const
     logLine(ipc::LogLevel::error, std::format("capture's end could not be encoded: {}", payload.error()));
     return;
   }
-  if (auto sent = sendFacetEvent(kLaFacetName, std::move(*payload)); !sent) {
+  if (auto sent = sendFacetEvent(std::string(ipc::la::kFacetName), std::move(*payload)); !sent) {
     logLine(ipc::LogLevel::error, std::format("capture's end could not be sent: {}", sent.error()));
   }
 }
@@ -505,7 +511,7 @@ FacetAnswer LaRuntime::handle(std::span<const uint8_t> payload) {
 }
 
 FacetAnswer LaRuntime::start(const ipc::la::StartCapture& s) {
-  if (!stuckCaptureReturned()) return ipc::FacetReply{false, kStuckRefusal, {}};
+  if (!stuckCaptureReturned()) return ipc::FacetReply{false, std::format("START refused: {}", kUnfinishedCapture), {}};
   const uint32_t channels = registration_.numChannels;
   if (channels < 32 && (s.channelMask >> channels) != 0) {
     const int highest = 31 - std::countl_zero(s.channelMask);

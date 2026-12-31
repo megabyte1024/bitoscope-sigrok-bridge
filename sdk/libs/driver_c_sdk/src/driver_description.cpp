@@ -336,7 +336,6 @@ int runDevice(ipc::ByteSource& in, FrameOutput& output, const bitoscope_driver& 
   SessionOptions session;
   session.minProtocolMajor = options.minProtocolMajor;
   session.maxProtocolMajor = options.maxProtocolMajor;
-  session.interfaceKind = *sessionKind(driver.transport);
   session.pluginVersion = driver.version;
 
   const bitoscope_connection connection = connectionOf(mode, driver.transport);
@@ -403,7 +402,7 @@ int runListing(ipc::ByteSource& in, FrameOutput& output, const bitoscope_driver&
     cache.waitNewAnswers(clock, options.listAnswerLimit);
     ipc::DeviceList listed{devices.known(), changes != nullptr, driver.display_name, driver.version};
     int exit = kExitOk;
-    if (auto sent = output.send(ipc::Envelope{0, std::move(listed)}); !sent) {
+    if (auto sent = output.send(ipc::PluginMessage{0, std::move(listed)}); !sent) {
       logLine(ipc::LogLevel::error, std::format("device list could not be written: {}", sent.error().message));
       exit = kExitFailed;
     }
@@ -475,7 +474,7 @@ std::expected<void, std::string> reportProgress(bitoscope_progress& progress, in
       return std::unexpected(std::format("progress code {} is none of BITOSCOPE_PROGRESS_OTHER, _FIRMWARE_LOADING, "
                                          "_WAITING_FOR_DEVICE", code));
   }
-  auto written = progress.output->send(ipc::Envelope{0, ipc::OpenProgress{sent, std::string(detail)}});
+  auto written = progress.output->send(ipc::PluginMessage{0, ipc::OpenProgress{sent, std::string(detail)}});
   if (!written) return std::unexpected(std::format("progress could not be sent: {}", written.error().message));
   return {};
 }

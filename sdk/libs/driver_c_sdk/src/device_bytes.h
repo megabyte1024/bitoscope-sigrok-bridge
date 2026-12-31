@@ -31,7 +31,6 @@ class DeviceByteCompactor {
   uint32_t unitSamples() const { return captured_channel_major_ ? 8 : 1; }
   uint32_t deviceUnitBytes() const { return stride_; }
   uint32_t capturedUnitBytes() const { return out_bytes_; }
-  uint32_t carriedChannels() const { return carried_channels_; }
 
   void compact(const uint8_t* device, uint64_t units, uint8_t* captured) const;
 
@@ -44,7 +43,6 @@ class DeviceByteCompactor {
   bool captured_channel_major_ = false;
   uint32_t stride_ = 0;
   uint32_t out_bytes_ = 0;
-  uint32_t carried_channels_ = 0;
   uint32_t kept_count_ = 0;
   uint32_t bytes_reached_ = 0;
   uint8_t top_mask_ = 0xFF;

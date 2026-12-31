@@ -352,6 +352,10 @@ std::expected<std::unique_ptr<UsbBus>, std::string> makeLibusbBus() {
   return std::make_unique<LibusbBus>(std::move(*context));
 }
 
+std::expected<std::vector<UsbDeviceRecord>, std::string> listUsbDevices() {
+  return makeLibusbBus().and_then([](std::unique_ptr<UsbBus>&& bus) { return bus->enumerate(); });
+}
+
 std::expected<std::unique_ptr<UsbDeviceSystem>, UsbCall> makeLibusbDeviceSystem() {
   auto context = processLibusbContexts().acquire();
   if (!context) return std::unexpected(usbCallOf(context.error()));

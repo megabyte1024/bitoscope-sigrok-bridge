@@ -477,6 +477,10 @@ typedef struct bitoscope_signal_generator {
   bitoscope_apply_properties_fn apply_properties; /* IMPLEMENT: NULL: every checked request is taken */
   const bitoscope_property* properties; /* IMPLEMENT: the outputs' settings (frequency, on or off); NULL and 0: none */
   size_t num_properties;
+  /* IMPLEMENT: 1: the outputs cannot change while the logic analyzer captures, because the device does one thing at a
+   * time. The SDK then answers every command to the generator with a refusal until the capture is over, and your
+   * functions are not called; none of `properties` may be changeable_during_capture. */
+  uint64_t locked_during_capture;
 } bitoscope_signal_generator;
 
 #define bitoscope_add_signal_generator(device, generator, reply) \

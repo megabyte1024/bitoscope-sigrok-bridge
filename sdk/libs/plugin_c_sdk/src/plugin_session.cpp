@@ -4,7 +4,6 @@
 
 #include "plugin_session.h"
 
-#include "declared_abbreviations.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -194,53 +193,50 @@ class Session {
     return *handler;
   }
 
-  std::optional<int> send(const ipc::Envelope& envelope) {
-    auto sent = out_.send(envelope);
+  std::optional<int> send(const ipc::PluginMessage& message) {
+    auto sent = out_.send(message);
     if (sent) return std::nullopt;
     if (sent.error().broken) {
       logLine(ipc::LogLevel::error, std::format("host cannot be written to: {}", sent.error().message));
       return kExitFailed;
     }
-    if (envelope.requestId != 0 && !std::holds_alternative<ipc::Refusal>(envelope.body)) {
-      return refuse(envelope.requestId, std::format("answer could not be sent: {}", sent.error().message));
+    if (message.requestId != 0 && !std::holds_alternative<ipc::Refusal>(message.body)) {
+      return refuse(message.requestId, std::format("answer could not be sent: {}", sent.error().message));
     }
     return std::nullopt;
   }
 
   std::optional<int> refuse(uint64_t requestId, std::string message) {
-    return send(ipc::Envelope{requestId, ipc::Refusal{std::move(message)}});
+    return send(ipc::PluginMessage{requestId, ipc::Refusal{std::move(message)}});
   }
 
   std::optional<int> handleFrame(std::span<const uint8_t> bytes) {
-    auto envelope = ipc::decodeEnvelope(bytes);
-    if (!envelope) {
-      const ipc::DecodeError& error = envelope.error();
+    auto message = ipc::decodeHostMessage(bytes);
+    if (!message) {
+      const ipc::DecodeError& error = message.error();
       return refuse(error.requestId.value_or(0), std::format("this plugin cannot act on this message: {}",
                                                              error.message));
     }
-    const uint64_t id = envelope->requestId;
-    if (auto* handshake = std::get_if<ipc::Handshake>(&envelope->body)) return onHandshake(id, *handshake);
-    if (auto* command = std::get_if<ipc::FacetCommand>(&envelope->body)) {
+    const uint64_t id = message->requestId;
+    if (auto* handshake = std::get_if<ipc::Handshake>(&message->body)) return onHandshake(id, *handshake);
+    if (auto* command = std::get_if<ipc::FacetCommand>(&message->body)) {
       if (!handshaken_) return refuse(id, "no handshake yet: session starts with handshake");
       return onCommand(id, *command);
     }
-    if (auto* set = std::get_if<ipc::props::SetProperties>(&envelope->body)) {
+    if (auto* set = std::get_if<ipc::props::SetProperties>(&message->body)) {
       if (!handshaken_) return refuse(id, "no handshake yet: session starts with handshake");
       return onSetProperties(id, *set);
     }
-    if (std::holds_alternative<ipc::Refusal>(envelope->body)) return std::nullopt;
-    if (id == 0 && std::holds_alternative<ipc::ListAgain>(envelope->body)) return std::nullopt;
-    return refuse(id, std::format("this message is not request plugin answers (envelope member {})",
-                                  envelope->body.index() + 1));
+    const bool nothingWaitsForAnswer = id == 0;
+    if (nothingWaitsForAnswer) return std::nullopt;
+    return refuse(id, "this plugin lists its devices again only while it watches them (--watch)");
   }
 
   std::optional<int> onHandshake(uint64_t id, const ipc::Handshake& handshake) {
     if (handshaken_) return refuse(id, "handshake was already made in this session");
     ipc::HandshakeReply reply;
     reply.minor = ipc::kProtocolMinor;
-    reply.sdkVersion = BITOSCOPE_PLUGIN_SDK_VERSION;
     reply.pluginVersion = options_.pluginVersion;
-    reply.abbreviations = declaredAbbreviations();
     if (!deviceError_.empty()) {
       reply.message = deviceError_;
       reply.unavailable = unavailable_;
@@ -277,11 +273,11 @@ class Session {
     handshaken_ = true;
     out_.setDeviceId(device_->id);
     out_.setConnected(true);
-    return send(ipc::Envelope{id, std::move(reply)});
+    return send(ipc::PluginMessage{id, std::move(reply)});
   }
 
   std::optional<int> refused(uint64_t id, ipc::HandshakeReply reply) {
-    if (auto exit = send(ipc::Envelope{id, std::move(reply)})) return exit;
+    if (auto exit = send(ipc::PluginMessage{id, std::move(reply)})) return exit;
     return kExitFailed;
   }
 
@@ -328,18 +324,30 @@ class Session {
     if (!facet.unusable.empty()) {
       return refuse(id, std::format("facet \"{}\" is not usable in this session: {}", command.facet, facet.unusable));
     }
+    if (auto why = lockOn(*facet.registration)) {
+      return send(ipc::PluginMessage{id, ipc::FacetReply{false, std::move(*why), {}, {}}});
+    }
     FacetAnswer answer = handlerOf(*facet.registration).handle(command.payload);
-    if (auto* reply = std::get_if<ipc::FacetReply>(&answer)) return send(ipc::Envelope{id, std::move(*reply)});
-    return send(ipc::Envelope{id, std::get<ipc::Refusal>(std::move(answer))});
+    if (auto* reply = std::get_if<ipc::FacetReply>(&answer)) return send(ipc::PluginMessage{id, std::move(*reply)});
+    return send(ipc::PluginMessage{id, std::get<ipc::Refusal>(std::move(answer))});
   }
 
   bool capturing() const {
     return std::any_of(handlers_.begin(), handlers_.end(), [](const auto& h) { return h.second->capturing(); });
   }
 
+  std::optional<std::string> lockOn(const FacetRegistration& facet) const {
+    if (facet.refusedWhileCapturing.empty()) return std::nullopt;
+    if (capturing()) return facet.refusedWhileCapturing;
+    for (const auto& [name, handler] : handlers_) {
+      if (auto unfinished = handler->unfinishedCapture()) return unfinished;
+    }
+    return std::nullopt;
+  }
+
   std::optional<int> onSetProperties(uint64_t id, const ipc::props::SetProperties& set) {
     const auto answer = [&](bool ok, std::string message, std::string property) {
-      return send(ipc::Envelope{id, ipc::FacetReply{ok, std::move(message), {}, std::move(property)}});
+      return send(ipc::PluginMessage{id, ipc::FacetReply{ok, std::move(message), {}, std::move(property)}});
     };
     const auto found = facets_.find(set.facet);
     if (found == facets_.end()) {
@@ -356,6 +364,9 @@ class Session {
       return answer(false, std::move(checked.error().message), std::move(checked.error().propertyId));
     }
     if (set.values.empty()) return answer(true, "no properties to set", {});
+    if (const auto why = lockOn(*found->second.registration)) {
+      return answer(false, std::format("setProperties refused: {}", *why), {});
+    }
 
     if (auto applied = handlerOf(*found->second.registration).apply(set.values, running); !applied) {
       const ApplyRefusal& refusal = applied.error();
@@ -383,14 +394,6 @@ class Session {
   std::map<std::string, std::unique_ptr<FacetHandler>> handlers_;
 };
 
-int callList(const ListDevices& list, bitoscope_devices& devices) {
-  try {
-    return list(devices);
-  } catch (...) {
-    return BITOSCOPE_ERROR;
-  }
-}
-
 }
 
 std::vector<ipc::DeviceInfo> describeDevices(const bitoscope_devices& devices) {
@@ -399,11 +402,6 @@ std::vector<ipc::DeviceInfo> describeDevices(const bitoscope_devices& devices) {
     out.push_back(ipc::DeviceInfo{device->id, device->name, listedFacets(*device), device->serialNumber});
   }
   return out;
-}
-
-std::string listFailed(int result, const bitoscope_devices& devices) {
-  if (!devices.listProblem.empty()) return devices.listProblem;
-  return std::format("driver could not list its devices (its list function returned {})", result);
 }
 
 std::optional<RunMode> parseRunMode(std::span<const std::string> args) {
@@ -442,77 +440,6 @@ int answerInterface(ipc::ByteSink& out, InterfaceKind kind) {
 int serveDevice(ipc::ByteSource& in, FrameOutput& out, const ServedDevice& served, const SessionOptions& options) {
   Session session(out, served, options);
   return session.run(in);
-}
-
-int runSession(std::span<const std::string> args, ipc::ByteSource& in, ipc::ByteSink& out, const ListDevices& list,
-               const SessionOptions& options) {
-  const auto mode = parseRunMode(args);
-  if (!mode) {
-    printUsage();
-    return kExitUsage;
-  }
-  if (mode->kind == Mode::Kind::interface) return answerInterface(out, options.interfaceKind);
-  if (!list) {
-    logLine(ipc::LogLevel::error, std::format("{}() was given no list function", options.runFunction));
-    return kExitFailed;
-  }
-  FrameOutput output(out);
-  ActiveOutput active(output);
-  if (!active.held()) {
-    logLine(ipc::LogLevel::error,
-            "another plugin SDK session is already active in this process (one SDK loop per process)");
-    return kExitFailed;
-  }
-  bitoscope_devices devices;
-  const int listResult = callList(list, devices);
-
-  if (mode->kind == Mode::Kind::watch) {
-    if (listResult != BITOSCOPE_OK) {
-      logLine(ipc::LogLevel::error, listFailed(listResult, devices));
-      return kExitFailed;
-    }
-    logLine(ipc::LogLevel::error, "this driver cannot watch for devices");
-    return kExitFailed;
-  }
-
-  if (mode->kind == Mode::Kind::list) {
-    if (listResult != BITOSCOPE_OK) {
-      logLine(ipc::LogLevel::error, listFailed(listResult, devices));
-      return kExitFailed;
-    }
-    ipc::DeviceList listed;
-    listed.devices = describeDevices(devices);
-    listed.pluginVersion = devices.pluginVersion;
-    if (auto sent = output.send(ipc::Envelope{0, std::move(listed)}); !sent) {
-      logLine(ipc::LogLevel::error, std::format("device list could not be written: {}", sent.error().message));
-      return kExitFailed;
-    }
-    return kExitOk;
-  }
-
-  const bitoscope_device* device = nullptr;
-  std::string deviceError;
-  if (listResult != BITOSCOPE_OK) {
-    deviceError = listFailed(listResult, devices);
-  } else {
-    std::string ids;
-    for (const auto& d : devices.devices) {
-      if (d->id == mode->deviceId) device = d.get();
-      ids += std::format("{}{}", ids.empty() ? "" : ", ", d->id);
-    }
-    if (device == nullptr) {
-      deviceError = std::format("no device with id \"{}\": this driver found {}", mode->deviceId,
-                                ids.empty() ? std::string("none") : ids);
-    }
-  }
-  if (!deviceError.empty()) logLine(ipc::LogLevel::error, deviceError);
-
-  ServedDevice served;
-  served.device = device;
-  served.refusal = std::move(deviceError);
-  SessionOptions sessionOptions = options;
-  if (!devices.pluginVersion.empty()) sessionOptions.pluginVersion = devices.pluginVersion;
-  return serveDevice(in, output, served, sessionOptions);
 }
 
 }

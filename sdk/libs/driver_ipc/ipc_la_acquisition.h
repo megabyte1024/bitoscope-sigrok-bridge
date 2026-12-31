@@ -74,11 +74,8 @@ struct CaptureEnded {
 using LaAcquisitionEvent = std::variant<CaptureEnded>;
 
 std::expected<Bytes, std::string> encodeInfo(const LaAcquisitionInfo& info);
-std::expected<Bytes, std::string> encodeCommand(const LaAcquisitionCommand& command);
 std::expected<Bytes, std::string> encodeEvent(const LaAcquisitionEvent& event);
 
-std::expected<LaAcquisitionInfo, DecodeError> decodeInfo(std::span<const uint8_t> bytes);
 std::expected<LaAcquisitionCommand, DecodeError> decodeCommand(std::span<const uint8_t> bytes);
-std::expected<LaAcquisitionEvent, DecodeError> decodeEvent(std::span<const uint8_t> bytes);
 
 }

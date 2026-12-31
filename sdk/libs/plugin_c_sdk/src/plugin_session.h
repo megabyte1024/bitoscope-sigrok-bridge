@@ -5,7 +5,6 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -25,18 +24,11 @@ inline constexpr int kExitUsage = 2;
 
 enum class InterfaceKind { usb, network, serial, none };
 
-using ListDevices = std::function<int(bitoscope_devices& devices)>;
-
 struct SessionOptions {
   uint32_t minProtocolMajor = ipc::kProtocolMajor;
   uint32_t maxProtocolMajor = ipc::kProtocolMajor;
-  InterfaceKind interfaceKind = InterfaceKind::none;
   std::string pluginVersion;
-  std::string runFunction = "bitoscope_run_decoder_plugin";
 };
-
-int runSession(std::span<const std::string> args, ipc::ByteSource& in, ipc::ByteSink& out, const ListDevices& list,
-               const SessionOptions& options = {});
 
 struct RunMode {
   enum class Kind { list, device, watch, interface };
@@ -61,7 +53,5 @@ struct ServedDevice {
 int serveDevice(ipc::ByteSource& in, FrameOutput& out, const ServedDevice& served, const SessionOptions& options);
 
 std::vector<ipc::DeviceInfo> describeDevices(const bitoscope_devices& devices);
-
-std::string listFailed(int result, const bitoscope_devices& devices);
 
 }

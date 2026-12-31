@@ -54,7 +54,7 @@ std::string startRefusal(const StartRequest& request) {
     return "device is no longer connected, or another program is using it";
   }
   if (request.sessionAbandoned) {
-    return "libsigrok did not stop this device after earlier capture: driver has to be restarted";
+    return std::string(kDeviceNeverStopped);
   }
   if (request.channelMask == 0) {
     return "no channel is selected";

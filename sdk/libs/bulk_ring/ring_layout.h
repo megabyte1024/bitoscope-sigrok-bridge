@@ -8,14 +8,6 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
-#include <functional>
-#include <optional>
-#include <span>
-#include <string>
-#include <string_view>
-
-#include "ring_objects.h"
 
 namespace bitoscope::bulk_ring {
 
@@ -34,9 +26,6 @@ inline constexpr uint64_t kDefaultStaleAfterMs = 5000;
 
 inline constexpr uint64_t kMaxWakeWaitMs = 50;
 
-inline constexpr uint32_t kDefaultFlushAfterMs = 8;
-inline constexpr uint32_t kWakeUpOfHostOnBusyComputerMs = 30;
-
 enum class ProducerState : uint32_t { Attached = 0, Ended = 1, Failed = 2 };
 
 enum class FailureKind : uint32_t {
@@ -45,11 +34,6 @@ enum class FailureKind : uint32_t {
   ConsumerStale = 2,
 };
 enum class ConsumerState : uint32_t { Reading = 0, Closed = 1 };
-
-enum class CreatorRole {
-  Consumer,
-  Producer,
-};
 
 namespace layout {
 
@@ -211,189 +195,6 @@ struct ChunkHeader {
   uint64_t payload_bytes = 0;
 
   bool operator==(const ChunkHeader&) const = default;
-};
-
-struct FailedRecord {
-  uint64_t at_sample = 0;
-  uint64_t lost_samples = 0;
-  std::string reason;
-  FailureKind kind = FailureKind::Unspecified;
-
-  bool operator==(const FailedRecord&) const = default;
-};
-
-enum class AcquireErrorKind {
-  TooLarge,
-  Full,
-  Timeout,
-  ConsumerClosed,
-  ConsumerStale,
-  ConsumerInvalid,
-  ProducerFinished,
-};
-
-struct AcquireError {
-  AcquireErrorKind kind = AcquireErrorKind::Full;
-  std::string message;
-};
-
-struct ReadChunk {
-  ChunkHeader header;
-  std::span<const uint8_t> payload;
-};
-
-enum class PollStatus {
-  Chunk,
-  Empty,
-  Ended,
-  Failed,
-  Invalid,
-};
-
-struct Poll {
-  PollStatus status = PollStatus::Empty;
-  ReadChunk chunk;
-  std::string error;
-};
-
-struct Timing {
-  std::function<uint64_t()> now_ms;
-  uint64_t stale_after_ms = kDefaultStaleAfterMs;
-};
-
-std::string makeRingName();
-std::string makeRingNameFrom(uint64_t random);
-
-std::string wakeObjectName(std::string_view ring_name);
-
-std::string producerWakeObjectName(std::string_view ring_name);
-
-class BulkRing {
- public:
-  static std::expected<BulkRing, std::string> create(std::string_view name, uint32_t slot_count,
-                                                     uint64_t slot_payload_bytes, uint64_t capture_id,
-                                                     Timing timing = {},
-                                                     uint32_t flush_after_ms = kDefaultFlushAfterMs,
-                                                     CreatorRole creator_role = CreatorRole::Consumer);
-
-  static std::expected<BulkRing, std::string> open(std::string_view name, Timing timing = {});
-
-  BulkRing(BulkRing&&) noexcept = default;
-  BulkRing& operator=(BulkRing&& other) noexcept;
-  ~BulkRing();
-
-  const std::string& name() const { return name_; }
-  uint32_t slotCount() const { return checked_slot_count_; }
-  uint64_t slotPayloadBytes() const { return checked_slot_payload_bytes_; }
-  uint64_t captureId() const { return capture_id_; }
-  uint32_t flushAfterMs() const { return flush_after_ms_; }
-  size_t mappingBytes() const { return mapping_.bytes(); }
-
-  void removeNames() noexcept;
-
-  uint64_t nowMs() const;
-
-  uint64_t produced() const;
-  uint64_t consumed() const;
-  ProducerState producerState() const;
-  ConsumerState consumerState() const;
-  uint64_t consumerHeartbeatMs() const;
-  FailedRecord failedRecord() const;
-
-  std::expected<std::span<uint8_t>, AcquireError> tryAcquire(uint64_t max_bytes);
-
-  std::expected<std::span<uint8_t>, AcquireError> acquire(uint64_t max_bytes, uint64_t deadline_ms);
-
-  std::expected<void, std::string> commit(const ChunkHeader& header);
-
-  void flush();
-
-  bool flushIfDue();
-
-  std::expected<void, std::string> end();
-
-  std::expected<void, std::string> markFailed(uint64_t at_sample, uint64_t lost_samples,
-                                              std::string_view reason,
-                                              FailureKind kind = FailureKind::Unspecified);
-
-  Poll peek();
-
-  Poll wait(uint64_t deadline_ms);
-
-  std::expected<void, std::string> release();
-
-  std::expected<void, std::string> advance();
-
-  std::expected<void, std::string> releaseSlotsBefore(uint64_t slot);
-
-  uint64_t readingSlot() const;
-  uint64_t retainedSlots() const { return reading_.ahead; }
-
-  void close();
-
-  void heartbeat();
-
- private:
-  friend struct BulkRingTestAccess;
-
-  BulkRing(std::string name, SharedMapping mapping, WakeObject wake, WakeObject producer_wake,
-           std::optional<CreatorRole> created_as, Timing timing);
-  void abandonProduction() noexcept;
-  uint64_t endOfLastCommit() const;
-
-  layout::ControlBlock& control() const;
-  layout::SlotHeader& slotHeader(uint64_t index) const;
-  uint8_t* chunkArea(uint64_t index) const;
-  AcquireError finishedError() const;
-
-  bool fits(uint64_t max_bytes) const;
-  void commitSlot();
-  void wakeConsumer();
-  void blockUntilWoken(uint64_t timeout_ms);
-  void wakeProducer();
-  void blockUntilRoom(uint64_t timeout_ms);
-
-  std::string name_;
-  SharedMapping mapping_;
-  WakeObject wake_;
-  WakeObject producer_wake_;
-  std::optional<CreatorRole> created_as_;
-  Timing timing_;
-
-  uint32_t checked_slot_count_ = 0;
-  uint64_t checked_slot_payload_bytes_ = 0;
-  uint64_t capture_id_ = 0;
-  uint32_t flush_after_ms_ = kDefaultFlushAfterMs;
-
-  struct Filling {
-    bool open = false;
-    uint32_t chunks = 0;
-    uint64_t payload_bytes = 0;
-    uint64_t first_ms = 0;
-    bool held = false;
-    uint64_t reserved_bytes = 0;
-    bool committed_any = false;
-    uint64_t last_commit_ms = 0;
-    uint64_t seen_consumed = 0;
-  };
-  struct Reading {
-    uint64_t ahead = 0;
-    uint32_t chunks = 0;
-    uint64_t offset = 0;
-    bool peeked = false;
-    uint64_t peeked_end = 0;
-    bool peeked_last = false;
-  };
-  Filling filling_;
-  Reading reading_;
-
-  struct WaitCounters {
-    uint64_t blocks = 0;
-    uint64_t timeouts = 0;
-    uint64_t lost = 0;
-  };
-  WaitCounters consumer_waits_;
-  WaitCounters producer_waits_;
 };
 
 }

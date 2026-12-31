@@ -162,14 +162,9 @@ std::expected<UsbPlace, std::string> placeOf(const bitoscope_found_device* devic
 
 }
 
-ScopedUsbDeviceSystems::ScopedUsbDeviceSystems(UsbDeviceSystemFactory factory) {
-  const std::lock_guard lock(systemsMutex());
-  previous_ = std::exchange(systems(), std::move(factory));
-}
-
-ScopedUsbDeviceSystems::~ScopedUsbDeviceSystems() {
-  const std::lock_guard lock(systemsMutex());
-  systems() = std::move(previous_);
+UsbDeviceSystem* systemOf(const plugin::UsbDevice& device) {
+  const bitoscope_usb_device* handle = device.get();
+  return handle != nullptr && handle->opened ? &handle->opened->system() : nullptr;
 }
 
 UsbDeviceSystemFactory setUsbDeviceSystems(UsbDeviceSystemFactory factory) {

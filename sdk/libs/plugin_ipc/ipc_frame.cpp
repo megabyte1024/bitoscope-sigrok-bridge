@@ -103,25 +103,14 @@ std::expected<std::optional<std::vector<uint8_t>>, FrameError> FrameReader::next
 
 FrameWriter::FrameWriter(ByteSink& sink, uint32_t maxFrameBytes) : sink_(sink), maxFrameBytes_(maxFrameBytes) {}
 
-std::expected<void, FrameError> FrameWriter::checkSize(std::size_t messageBytes) const {
+std::expected<void, FrameError> FrameWriter::write(const Frame& frame) {
+  const std::size_t messageBytes = frame.body().size();
   if (messageBytes == 0) return std::unexpected(FrameError{FrameErrorKind::empty, "empty message is not frame"});
   if (messageBytes > maxFrameBytes_) {
     return std::unexpected(FrameError{FrameErrorKind::tooLarge, std::format("message of {} bytes is over frame limit "
                                                                             "of {} bytes", withThousands(messageBytes),
                                                                             withThousands(maxFrameBytes_))});
   }
-  return {};
-}
-
-std::expected<void, FrameError> FrameWriter::write(std::span<const uint8_t> message) {
-  if (auto fits = checkSize(message.size()); !fits) return fits;
-  Frame frame(message.size());
-  std::copy(message.begin(), message.end(), frame.body().begin());
-  return write(frame);
-}
-
-std::expected<void, FrameError> FrameWriter::write(const Frame& frame) {
-  if (auto fits = checkSize(frame.body().size()); !fits) return fits;
   if (auto wrote = sink_.write(frame.bytes()); !wrote) {
     return std::unexpected(FrameError{FrameErrorKind::streamFailed,
                                       std::format("writing stream failed: {}", wrote.error())});

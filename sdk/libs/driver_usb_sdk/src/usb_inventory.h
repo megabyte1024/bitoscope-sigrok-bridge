@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "bitoscope_driver_usb_access.h"
+
 namespace bitoscope::plugin_c_sdk {
 
 struct DeclaredUsbId {
@@ -20,37 +22,6 @@ struct DeclaredUsbId {
   uint8_t interfaceNumber = 0;
   std::string manufacturer{};
   std::string product{};
-};
-
-struct UsbStrings {
-  std::string manufacturer;
-  std::string product;
-};
-
-struct UsbDeviceRecord {
-  uint16_t vendorId = 0;
-  uint16_t productId = 0;
-  uint8_t bus = 0;
-  uint8_t address = 0;
-  std::vector<uint8_t> ports;
-};
-
-struct FoundUsbDevice {
-  std::string id;
-  uint16_t appearanceKey = 0;
-  uint16_t vendorId = 0;
-  uint16_t productId = 0;
-  uint8_t interfaceNumber = 0;
-  uint8_t bus = 0;
-  uint8_t address = 0;
-  std::vector<uint8_t> ports;
-};
-
-enum class ExclusiveOpenOutcome { opened, held, noWinUsbDriver, failed };
-
-struct ExclusiveOpenResult {
-  ExclusiveOpenOutcome outcome = ExclusiveOpenOutcome::failed;
-  std::string detail;
 };
 
 class UsbBus {
@@ -70,8 +41,6 @@ std::expected<UsbStrings, std::string> stringsWhileAnsweringRight(
     const std::function<std::expected<UsbStrings, std::string>()>& readStrings);
 
 std::string usbPortPath(uint8_t bus, std::span<const uint8_t> ports);
-
-std::string usbDeviceId(uint8_t bus, std::span<const uint8_t> ports);
 
 uint16_t usbAppearanceKey(uint8_t bus, uint8_t address);
 

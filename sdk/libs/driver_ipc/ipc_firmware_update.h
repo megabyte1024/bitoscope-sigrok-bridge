@@ -132,19 +132,12 @@ struct StatusReply {
 };
 
 std::expected<Bytes, std::string> encodeInfo(const FirmwareUpdateInfo& info);
-std::expected<Bytes, std::string> encodeCommand(const FirmwareUpdateCommand& command);
 std::expected<Bytes, std::string> encodeUploadReply(const UploadReply& reply);
 std::expected<Bytes, std::string> encodeCheckReply(const CheckReply& reply);
 std::expected<Bytes, std::string> encodeCancelReply(const CancelReply& reply);
 std::expected<Bytes, std::string> encodeEvent(const FirmwareUpdateEvent& event);
 std::expected<Bytes, std::string> encodeStatusReply(const StatusReply& reply);
 
-std::expected<FirmwareUpdateInfo, DecodeError> decodeInfo(std::span<const uint8_t> bytes);
 std::expected<FirmwareUpdateCommand, DecodeError> decodeCommand(std::span<const uint8_t> bytes);
-std::expected<UploadReply, DecodeError> decodeUploadReply(std::span<const uint8_t> bytes);
-std::expected<CheckReply, DecodeError> decodeCheckReply(std::span<const uint8_t> bytes);
-std::expected<CancelReply, DecodeError> decodeCancelReply(std::span<const uint8_t> bytes);
-std::expected<FirmwareUpdateEvent, DecodeError> decodeEvent(std::span<const uint8_t> bytes);
-std::expected<StatusReply, DecodeError> decodeStatusReply(std::span<const uint8_t> bytes);
 
 }

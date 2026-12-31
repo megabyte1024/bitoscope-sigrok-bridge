@@ -13,6 +13,7 @@
 
 #include "bitoscope_plugin_common_cpp.h"
 #include "bridge_device.h"
+#include "capture_rules.h"
 #include "numbers_as_text.h"
 #include "sigrok_context.h"
 
@@ -494,8 +495,7 @@ template <typename Command>
 PwmReply runOnDevice(BridgeDevice& device, Command&& command) {
   std::lock_guard lock(sigrokMutex());
   if (device.capturing.load()) {
-    return refusal(std::format("not while capture is running: {} is capturing, its PWM outputs cannot be changed",
-                               device.name));
+    return refusal(std::string(kDeviceNeverStopped));
   }
   if (device.sdi == nullptr) {
     return refusal(std::format("device is no longer connected: {} is gone", device.name));
@@ -667,6 +667,23 @@ bitoscope_property pwmProperty(const PwmPropertyDefinition& definition) {
   return property;
 }
 
+bitoscope_signal_generator pwmGeneratorOf(uint32_t outputs, const PwmLimits& limits) {
+  static const char* const kWaveforms[] = {"square"};
+  bitoscope_signal_generator generator{};
+  generator.num_channels = outputs;
+  generator.start = startOutputs;
+  generator.stop = stopOutputs;
+  generator.configure = configureOutputs;
+  generator.waveforms = kWaveforms;
+  generator.num_waveforms = 1;
+  generator.min_frequency_milli_hz = limits.minHz * 1000;
+  generator.max_frequency_milli_hz = limits.maxHz * 1000;
+  generator.supports_synchronized_start = 0;
+  generator.locked_during_capture = 1;
+  generator.apply_properties = applyProperties;
+  return generator;
+}
+
 void addPwmGenerator(bitoscope_device* listed, BridgeDevice& device) {
   device.pwm = PwmGenerator{};
   if (device.driver == nullptr || device.sdi == nullptr || device.row == nullptr) {
@@ -687,18 +704,7 @@ void addPwmGenerator(bitoscope_device* listed, BridgeDevice& device) {
   }
   const PwmLimits limits = pwmLimitsOfRow(device.row->pwmMinFrequencyHz, device.row->pwmMaxFrequencyHz);
 
-  static const char* const kWaveforms[] = {"square"};
-  bitoscope_signal_generator generator{};
-  generator.num_channels = static_cast<uint32_t>(groups.size());
-  generator.start = startOutputs;
-  generator.stop = stopOutputs;
-  generator.configure = configureOutputs;
-  generator.waveforms = kWaveforms;
-  generator.num_waveforms = 1;
-  generator.min_frequency_milli_hz = limits.minHz * 1000;
-  generator.max_frequency_milli_hz = limits.maxHz * 1000;
-  generator.supports_synchronized_start = 0;
-  generator.apply_properties = applyProperties;
+  bitoscope_signal_generator generator = pwmGeneratorOf(static_cast<uint32_t>(groups.size()), limits);
   const std::vector<PwmPropertyDefinition> definitions = pwmPropertyDefinitions(names, limits);
   std::vector<bitoscope_property> properties;
   for (const PwmPropertyDefinition& definition : definitions) {

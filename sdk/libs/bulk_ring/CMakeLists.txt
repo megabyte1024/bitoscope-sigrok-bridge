@@ -1,9 +1,18 @@
 # SPDX-License-Identifier: MIT
 
 add_library(bitoscope_bulk_ring STATIC
-    bulk_ring.cpp
-    bulk_ring.h
+    attached_ring.cpp
+    attached_ring.h
+    ring_layout.h
+    ring_object_names.h
     ring_objects.h
+    ring_producer.cpp
+    ring_producer.h
+    ring_text.cpp
+    ring_text.h
+    ring_waits.cpp
+    ring_waits.h
+    ring_words.h
 )
 if(WIN32)
   target_sources(bitoscope_bulk_ring PRIVATE ring_objects_win32.cpp)

@@ -169,6 +169,8 @@ std::vector<PwmPropertyDefinition> pwmPropertyDefinitions(std::span<const std::s
 
 bitoscope_property pwmProperty(const PwmPropertyDefinition& definition);
 
+bitoscope_signal_generator pwmGeneratorOf(uint32_t outputs, const PwmLimits& limits);
+
 void addPwmGenerator(bitoscope_device* listed, BridgeDevice& device);
 
 }

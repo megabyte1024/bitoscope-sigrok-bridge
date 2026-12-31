@@ -8,11 +8,9 @@
 #include <expected>
 #include <span>
 #include <string>
-#include <string_view>
 #include <variant>
 #include <vector>
 
-#include "ipc_capnp_boundary.h"
 #include "ipc_decode_error.h"
 #include "ipc_frame.h"
 #include "ipc_properties.h"
@@ -73,21 +71,12 @@ struct Handshake {
   bool operator==(const Handshake&) const = default;
 };
 
-struct Abbreviation {
-  std::string upper;
-  std::string shown;
-  bool alsoWord = false;
-  bool operator==(const Abbreviation&) const = default;
-};
-
 struct HandshakeReply {
   bool accepted = false;
   uint32_t major = 0;
   uint32_t minor = 0;
   std::string message;
   DeviceInfo device;
-  std::string sdkVersion;
-  std::vector<Abbreviation> abbreviations;
   UnavailableReason unavailable = UnavailableReason::none;
   std::string pluginVersion{};
   bool operator==(const HandshakeReply&) const = default;
@@ -163,20 +152,25 @@ struct OpenProgress {
   bool operator==(const OpenProgress&) const = default;
 };
 
-using Body = std::variant<Handshake, HandshakeReply, FacetCommand, FacetReply, FacetEvent, LogEvent, DeviceList,
-                          DeviceListed, DeviceDetached, Refusal, props::SetProperties, WatchFailed, ListAgain,
-                          OpenProgress>;
+using HostBody = std::variant<Handshake, FacetCommand, props::SetProperties, ListAgain>;
 
-struct Envelope {
+struct HostMessage {
   uint64_t requestId = 0;
-  Body body;
-  bool operator==(const Envelope&) const = default;
+  HostBody body;
+  bool operator==(const HostMessage&) const = default;
 };
 
-std::expected<Bytes, std::string> encodeEnvelope(const Envelope& envelope);
-std::expected<Frame, std::string> encodeFrame(const Envelope& envelope);
-std::expected<Frame, std::string> encodeFacetEventFrame(std::string_view facet, const detail::MessageBuildFn& payload);
+using PluginBody = std::variant<HandshakeReply, FacetReply, FacetEvent, LogEvent, DeviceList, DeviceListed,
+                                DeviceDetached, Refusal, WatchFailed, OpenProgress>;
 
-std::expected<Envelope, DecodeError> decodeEnvelope(std::span<const uint8_t> bytes);
+struct PluginMessage {
+  uint64_t requestId = 0;
+  PluginBody body;
+  bool operator==(const PluginMessage&) const = default;
+};
+
+std::expected<Frame, std::string> encodeFrame(const PluginMessage& message);
+
+std::expected<HostMessage, DecodeError> decodeHostMessage(std::span<const uint8_t> bytes);
 
 }

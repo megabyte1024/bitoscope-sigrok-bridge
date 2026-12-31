@@ -11,6 +11,4 @@ std::string pathText(const std::filesystem::path& path) {
   return {text.begin(), text.end()};
 }
 
-std::filesystem::path pathOf(std::string_view utf8) { return std::u8string(utf8.begin(), utf8.end()); }
-
 }

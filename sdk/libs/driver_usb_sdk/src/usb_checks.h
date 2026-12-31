@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 
+#include "bitoscope_driver_usb_access.h"
 #include "usb_inventory.h"
 
 namespace bitoscope::plugin_c_sdk {
@@ -40,10 +41,6 @@ std::expected<UsbStrings, std::string> usbStringsWithoutAskingDevice(const std::
 using SecondOpenAttempt = std::function<std::optional<ExclusiveOpenResult>()>;
 
 UsbCheck checkUsbOnWindows(const ExclusiveOpenResult& openAttempt, const SecondOpenAttempt& secondAttempt = {});
-
-using UsbSecondOpen = std::function<std::optional<ExclusiveOpenResult>(const FoundUsbDevice& device)>;
-
-UsbSecondOpen setUsbSecondOpen(UsbSecondOpen secondOpen);
 
 UsbCheck checkUsbOnThisPlatform(const FoundUsbDevice& device, UsbBus& bus);
 

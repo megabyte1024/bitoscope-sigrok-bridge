@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: MIT
 
 add_library(bitoscope_display_text STATIC
-    display_text.cpp
-    display_text.h
     numbers_as_text.cpp
     numbers_as_text.h
     path_text.cpp

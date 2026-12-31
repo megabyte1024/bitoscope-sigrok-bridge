@@ -13,8 +13,6 @@ namespace bitoscope::plugin_ring {
 
 inline constexpr uint32_t kRingEncodingChannelMajor = 1;
 inline constexpr uint32_t kRingEncodingSampleMajor = 2;
-inline constexpr uint32_t kRingEncodingChannelPlanes = 3;
-inline constexpr uint32_t kRingEncodingSkip = 4;
 inline constexpr uint32_t kRingEncodingChannelRuns = 5;
 
 std::expected<void, std::string> checkCaptureGeometry(uint32_t encoding, uint32_t num_channels);

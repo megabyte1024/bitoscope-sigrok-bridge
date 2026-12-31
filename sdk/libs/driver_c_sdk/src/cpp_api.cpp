@@ -283,7 +283,7 @@ bool hasFacet(const bitoscope_device& device, std::string_view name) {
 }
 
 std::string missingFacetOf(const bitoscope_device& device, Session& session) {
-  if (hasFacet(device, plugin_c_sdk::kLaFacetName) && session.logicAnalyzer() == nullptr) return "logic analyzer";
+  if (hasFacet(device, ipc::la::kFacetName) && session.logicAnalyzer() == nullptr) return "logic analyzer";
   if (hasFacet(device, siggen::kFacetName) && session.signalGenerator() == nullptr) {
     return "signal generator";
   }

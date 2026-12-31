@@ -233,6 +233,7 @@ CSignalGenerator::CSignalGenerator(const plugin::SignalGeneratorInfo& info) : pr
   c_.apply_properties = &generatorApplyTrampoline;
   c_.properties = properties_.data();
   c_.num_properties = properties_.size();
+  c_.locked_during_capture = info.lockedDuringCapture ? 1 : 0;
 }
 
 std::vector<PropertyValue> cppValues(const bitoscope_property_value* values, size_t count) {

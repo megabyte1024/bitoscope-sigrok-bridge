@@ -23,6 +23,9 @@ struct StartRequest {
   const DriverRow* row = nullptr;
 };
 
+inline constexpr std::string_view kDeviceNeverStopped =
+    "libsigrok did not stop this device after earlier capture: driver has to be restarted";
+
 std::string startRefusal(const StartRequest& request);
 
 bool channelEnabledInCapture(bool isLogicChannel, int index, uint32_t channelMask);

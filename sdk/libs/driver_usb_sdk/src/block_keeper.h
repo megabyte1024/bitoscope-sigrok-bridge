@@ -32,6 +32,7 @@ class BlockKeeper {
   uint32_t blockBytes_;
   Check check_;
   std::vector<uint8_t> partial_;
+  size_t partialBytes_ = 0;
   uint64_t held_ = 0;
   bool broken_ = false;
 };

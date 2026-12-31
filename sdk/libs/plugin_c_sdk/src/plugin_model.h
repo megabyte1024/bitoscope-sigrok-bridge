@@ -37,6 +37,7 @@ class FacetHandler {
   }
 
   virtual bool capturing() const { return false; }
+  virtual std::optional<std::string> unfinishedCapture() const { return std::nullopt; }
 
   virtual void abandon() {}
 };
@@ -57,6 +58,7 @@ struct FacetRegistration {
   std::vector<std::string> capabilities;
   ipc::Bytes info;
   FacetHandlerFactory makeHandler;
+  std::string refusedWhileCapturing{};
 };
 
 }
@@ -81,8 +83,6 @@ struct bitoscope_device {
 
 struct bitoscope_devices {
   std::vector<std::unique_ptr<bitoscope_device>> devices;
-  std::string pluginVersion;
-  std::string listProblem;
 };
 
 struct bitoscope_reply {

@@ -3,7 +3,6 @@
 add_library(bitoscope_plugin_c_sdk STATIC
     src/common_api.cpp
     src/common_cpp_api.cpp
-    src/declared_abbreviations.cpp
     src/facet_values.cpp
     src/frame_output.cpp
     src/host_end.cpp
@@ -19,7 +18,6 @@ target_include_directories(bitoscope_plugin_c_sdk
 target_link_libraries(bitoscope_plugin_c_sdk PRIVATE
     bitoscope_plugin_ipc
     bitoscope_device_properties
-    bitoscope_display_text
 )
 
 find_package(Threads REQUIRED)

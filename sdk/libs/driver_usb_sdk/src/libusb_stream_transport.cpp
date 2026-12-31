@@ -15,6 +15,8 @@
 #include <utility>
 #include <vector>
 
+#include "thread_cpu.h"
+
 namespace bitoscope::plugin_c_sdk {
 
 namespace {

@@ -13,10 +13,6 @@
 
 namespace bitoscope::plugin_c_sdk {
 
-inline constexpr const char* kLaFacetName = "la.acquisition";
-inline constexpr uint32_t kLaFacetMajor = 1;
-inline constexpr uint32_t kLaFacetMinor = 0;
-
 struct LogicAnalyzerRegistration {
   uint32_t numChannels = 0;
   std::vector<uint64_t> sampleRatesMilliHz;

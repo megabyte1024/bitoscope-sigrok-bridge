@@ -124,7 +124,7 @@ std::expected<void, std::string> addProperty(std::vector<props::PropertyNode>& t
       return g != nullptr && g->name == name;
     });
     if (group == level->end()) {
-      level->push_back(props::PropertyNode{props::PropertyGroup{name, {}}});
+      level->emplace_back(props::PropertyGroup{name, {}});
       group = std::prev(level->end());
     }
     level = &std::get<props::PropertyGroup>(group->node).nodes;

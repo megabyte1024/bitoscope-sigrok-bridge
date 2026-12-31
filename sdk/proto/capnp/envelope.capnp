@@ -54,22 +54,14 @@ struct Handshake {
   requestedFacets @3 :List(FacetRequest);
 }
 
-struct Abbreviation {
-  upper @0 :Text;
-  shown @1 :Text;
-  alsoWord @2 :Bool;
-}
-
 struct HandshakeReply {
   accepted @0 :Bool;
   major @1 :UInt32;
   minor @2 :UInt32;
   message @3 :Text;
   device @4 :DeviceInfo;
-  sdkVersion @5 :Text;
-  abbreviations @6 :List(Abbreviation);
-  unavailable @7 :UnavailableReason;
-  pluginVersion @8 :Text;
+  unavailable @5 :UnavailableReason;
+  pluginVersion @6 :Text;
 }
 
 struct FacetCommand {

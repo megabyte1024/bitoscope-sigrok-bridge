@@ -12,12 +12,8 @@
 extern "C" {
 #endif
 
-#define BITOSCOPE_PLUGIN_SDK_VERSION "0.14.0"
-
 #define BITOSCOPE_OK 0
 #define BITOSCOPE_ERROR (-1)
-
-int bitoscope_add_abbreviation(const char* upper, const char* shown, int also_word);
 
 #define BITOSCOPE_LOG_DEBUG 1
 #define BITOSCOPE_LOG_INFO 2

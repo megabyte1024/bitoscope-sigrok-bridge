@@ -70,12 +70,9 @@ class FrameWriter {
  public:
   explicit FrameWriter(ByteSink& sink, uint32_t maxFrameBytes = kDefaultMaxFrameBytes);
 
-  std::expected<void, FrameError> write(std::span<const uint8_t> message);
   std::expected<void, FrameError> write(const Frame& frame);
 
  private:
-  std::expected<void, FrameError> checkSize(std::size_t messageBytes) const;
-
   ByteSink& sink_;
   uint32_t maxFrameBytes_;
 };

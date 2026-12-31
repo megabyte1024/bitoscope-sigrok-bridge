@@ -5,6 +5,7 @@
 #pragma once
 
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "ipc_decode_error.h"
@@ -13,10 +14,10 @@
 
 namespace bitoscope::ipc::props::detail {
 
-void build(capnp::List<wire::props::PropertyNode>::Builder out, const std::vector<PropertyNode>& in);
-void build(wire::props::SetProperties::Builder out, const SetProperties& in);
+inline std::string describedId(const std::string& id) { return id.empty() ? std::string("property") : id; }
 
-std::optional<DecodeError> read(capnp::List<wire::props::PropertyNode>::Reader in, std::vector<PropertyNode>& out);
+void build(capnp::List<wire::props::PropertyNode>::Builder out, const std::vector<PropertyNode>& in);
+
 std::optional<DecodeError> read(wire::props::SetProperties::Reader in, SetProperties& out);
 
 }

@@ -238,7 +238,6 @@ std::expected<DeviceByteCompactor, std::string> DeviceByteCompactor::create(cons
   c.captured_channel_major_ = bytes.layout != BITOSCOPE_SAMPLE_MAJOR;
   const uint32_t minimal = minimalStride(bytes.layout, carried);
   c.stride_ = bytes.stride_bytes == 0 ? minimal : bytes.stride_bytes;
-  c.carried_channels_ = static_cast<uint32_t>(std::popcount(carried));
   c.kept_count_ = static_cast<uint32_t>(std::popcount(capture_mask));
   c.out_bytes_ = c.captured_channel_major_ ? c.kept_count_ : (c.kept_count_ + 7) / 8;
   uint32_t k = 0;

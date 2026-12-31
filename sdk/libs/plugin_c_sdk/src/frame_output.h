@@ -6,12 +6,11 @@
 
 #include <atomic>
 #include <expected>
+#include <functional>
 #include <mutex>
 #include <string>
-#include <string_view>
 
 #include "ipc_byte_stream.h"
-#include "ipc_capnp_boundary.h"
 #include "ipc_frame.h"
 #include "ipc_messages.h"
 
@@ -26,8 +25,8 @@ class FrameOutput {
  public:
   explicit FrameOutput(ipc::ByteSink& sink);
 
-  std::expected<void, SendError> send(const ipc::Envelope& envelope);
-  std::expected<void, SendError> sendFacetEvent(std::string_view facet, const ipc::detail::MessageBuildFn& payload);
+  std::expected<void, SendError> send(const ipc::PluginMessage& message);
+  std::expected<void, SendError> send(const std::expected<ipc::Frame, std::string>& frame);
 
   void setConnected(bool connected) { connected_.store(connected); }
   bool connected() const { return connected_.load(); }
@@ -36,8 +35,6 @@ class FrameOutput {
   const std::string& deviceId() const { return deviceId_; }
 
  private:
-  std::expected<void, SendError> write(const std::expected<ipc::Frame, std::string>& frame);
-
   std::mutex mutex_;
   ipc::FrameWriter writer_;
   bool broken_ = false;
@@ -60,8 +57,9 @@ class ActiveOutput {
 
 void logLine(ipc::LogLevel level, const std::string& message);
 
+using MakeFrame = std::function<std::expected<ipc::Frame, std::string>()>;
+std::expected<void, std::string> sendEvent(const MakeFrame& makeFrame);
 std::expected<void, std::string> sendFacetEvent(std::string facet, ipc::Bytes payload);
-std::expected<void, std::string> sendFacetEvent(std::string_view facet, const ipc::detail::MessageBuildFn& payload);
 
 std::expected<void, std::string> sendDeviceLost(std::string reason);
 

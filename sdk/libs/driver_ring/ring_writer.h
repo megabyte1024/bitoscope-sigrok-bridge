@@ -16,8 +16,8 @@
 #include <thread>
 #include <vector>
 
+#include "attached_ring.h"
 #include "ring_encoding.h"
-#include "bulk_ring.h"
 
 namespace bitoscope::plugin_ring {
 

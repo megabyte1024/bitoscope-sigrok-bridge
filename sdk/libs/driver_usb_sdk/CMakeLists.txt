@@ -30,7 +30,7 @@ add_library(bitoscope_driver_usb STATIC
     src/libusb_stream_transport.cpp
     src/thread_cpu.cpp
 )
-target_include_directories(bitoscope_driver_usb PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(bitoscope_driver_usb PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(bitoscope_driver_usb PRIVATE bitoscope_libusb)
 target_compile_features(bitoscope_driver_usb PUBLIC cxx_std_23)
 bitoscope_enable_warnings(bitoscope_driver_usb)

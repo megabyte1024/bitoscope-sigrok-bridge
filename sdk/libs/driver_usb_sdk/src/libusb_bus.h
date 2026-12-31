@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 
+#include "bitoscope_driver_usb_access.h"
 #include "usb_device.h"
 #include "usb_inventory.h"
 
@@ -22,7 +23,5 @@ UsbLinkSpeed usbLinkSpeedOf(int libusbSpeed);
 ExclusiveOpenResult exclusiveOpenResultOf(int libusbOpenResult);
 
 std::expected<std::unique_ptr<UsbBus>, std::string> makeLibusbBus();
-
-std::expected<std::unique_ptr<UsbDeviceSystem>, UsbCall> makeLibusbDeviceSystem();
 
 }

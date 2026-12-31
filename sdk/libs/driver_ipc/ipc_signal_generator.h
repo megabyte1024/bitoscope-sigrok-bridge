@@ -62,10 +62,7 @@ struct SquareWaveParams {
 };
 
 std::expected<Bytes, std::string> encodeInfo(const SignalGeneratorInfo& info);
-std::expected<Bytes, std::string> encodeCommand(const SignalGeneratorCommand& command);
-std::expected<Bytes, std::string> encodeSquare(const SquareWaveParams& params);
 
-std::expected<SignalGeneratorInfo, DecodeError> decodeInfo(std::span<const uint8_t> bytes);
 std::expected<SignalGeneratorCommand, DecodeError> decodeCommand(std::span<const uint8_t> bytes);
 std::expected<SquareWaveParams, DecodeError> decodeSquare(std::span<const uint8_t> bytes);
 

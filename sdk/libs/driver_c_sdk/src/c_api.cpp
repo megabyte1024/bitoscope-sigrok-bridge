@@ -8,6 +8,7 @@
 #include <expected>
 #include <format>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -36,9 +37,12 @@ namespace plugin = bitoscope::plugin;
 
 namespace {
 
+constexpr uint32_t kFacetMinor = 0;
+
 constexpr uint32_t kChannelMaskBits = 32;
 constexpr int kHostChannelColorCount = 32;
 constexpr const char* kFacetsAreIdentifys = "facets and their properties are added in identify only";
+constexpr const char* kGeneratorLocked = "signal generator cannot be changed while capture runs; nothing was sent to device";
 
 int refused(bitoscope_reply* reply, const std::string& message) {
   sdk::logLine(ipc::LogLevel::error, message);
@@ -71,7 +75,7 @@ T copiedFromPossiblyShorterStruct(const T* from, size_t size) {
 
 std::string aboutDevice(const char* id) { return std::format("device \"{}\"", id != nullptr ? id : ""); }
 
-bool hasFacet(const bitoscope_device& device, const std::string& name, uint32_t major, uint32_t protocolMajor) {
+bool hasFacet(const bitoscope_device& device, std::string_view name, uint32_t major, uint32_t protocolMajor) {
   return std::any_of(device.facets.begin(), device.facets.end(), [&](const sdk::FacetRegistration& r) {
     return r.name == name && r.major == major && r.protocolMajor == protocolMajor;
   });
@@ -391,7 +395,7 @@ int bitoscope_add_logic_analyzer_sized(bitoscope_device* device, const bitoscope
     if (auto checked = sdk::checkDeviceBytes(la.device_bytes, la.num_channels); !checked) {
       return refused(reply, where + checked.error());
     }
-    if (hasFacet(*device, sdk::kLaFacetName, sdk::kLaFacetMajor, 0)) {
+    if (hasFacet(*device, ipc::la::kFacetName, ipc::la::kFacetMajor, 0)) {
       return refused(reply, std::format("{}device has logic analyzer already", where));
     }
     sdk::LogicAnalyzerRegistration registration;
@@ -428,13 +432,13 @@ int bitoscope_add_logic_analyzer_sized(bitoscope_device* device, const bitoscope
     auto info = ipc::la::encodeInfo(described);
     if (!info) return refused(reply, std::format("{}its description could not be encoded: {}", where, info.error()));
     device->facets.push_back(sdk::FacetRegistration{
-        sdk::kLaFacetName, sdk::kLaFacetMajor, sdk::kLaFacetMinor, 0, {}, std::move(*info),
+        std::string(ipc::la::kFacetName), ipc::la::kFacetMajor, kFacetMinor, 0, {}, std::move(*info),
         [registration = std::move(registration), device](const std::vector<ipc::props::PropertyValue>& values) {
           sdk::LogicAnalyzerRegistration session = registration;
           session.session = device->session;
           return std::unique_ptr<sdk::FacetHandler>(std::make_unique<sdk::LaRuntime>(session, values));
         }});
-    keepTree(*device, sdk::kLaFacetName, std::move(*tree));
+    keepTree(*device, std::string(ipc::la::kFacetName), std::move(*tree));
     return BITOSCOPE_OK;
   } catch (...) {
     return BITOSCOPE_ERROR;
@@ -464,19 +468,30 @@ int bitoscope_add_signal_generator_sized(bitoscope_device* device, const bitosco
       described.supportedWaveforms.emplace_back(g.waveforms[i]);
     }
     const std::string name(ipc::siggen::kFacetName);
-    if (hasFacet(*device, name, 1, 0)) return refused(reply, std::format("{}device has signal generator already",
-                                                                         where));
+    if (hasFacet(*device, name, ipc::siggen::kFacetMajor, 0)) {
+      return refused(reply, std::format("{}device has signal generator already", where));
+    }
     auto tree = sdk::propertyTreeOf(g.properties, g.num_properties);
     if (!tree) return refused(reply, where + tree.error());
+    const bool locked = g.locked_during_capture != 0;
+    const std::span<const bitoscope_property> properties(g.properties, g.num_properties);
+    const auto changeable = std::ranges::find_if(
+        properties, [](const bitoscope_property& p) { return p.changeable_during_capture != 0; });
+    if (locked && changeable != properties.end()) {
+      return refused(reply, std::format("{}property \"{}\" may change during capture, but generator is locked during it",
+                                        where, changeable->id));
+    }
     auto info = ipc::siggen::encodeInfo(described);
     if (!info) return refused(reply, std::format("{}its description could not be encoded: {}", where, info.error()));
     const sdk::SignalGeneratorRegistration registration{g.start, g.stop, g.configure, nullptr, g.apply_properties};
     device->facets.push_back(sdk::FacetRegistration{
-        name, 1, 0, 0, {}, std::move(*info), [registration, device](const std::vector<ipc::props::PropertyValue>&) {
+        name, ipc::siggen::kFacetMajor, kFacetMinor, 0, {}, std::move(*info),
+        [registration, device](const std::vector<ipc::props::PropertyValue>&) {
           sdk::SignalGeneratorRegistration session = registration;
           session.session = device->session;
           return sdk::makeSignalGeneratorFacet(session);
-        }});
+        },
+        locked ? kGeneratorLocked : ""});
     keepTree(*device, name, std::move(*tree));
     return BITOSCOPE_OK;
   } catch (...) {

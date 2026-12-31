@@ -226,6 +226,7 @@ struct SignalGeneratorInfo {
   uint64_t maxFrequencyMilliHz = 0;
   bool supportsSynchronizedStart = false;
   std::vector<PropertyNode> properties;
+  bool lockedDuringCapture = false;
 };
 
 // IMPLEMENT: A waveform in a command: its name and its parameters exactly as the host sent them (a serialized

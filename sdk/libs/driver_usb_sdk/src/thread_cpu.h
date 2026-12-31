@@ -7,12 +7,9 @@
 #include <cstdint>
 #include <optional>
 
-namespace bitoscope::plugin_c_sdk {
+#include "bitoscope_driver_usb_access.h"
 
-struct ThreadCpu {
-  uint64_t totalUs = 0;
-  uint64_t kernelUs = 0;
-};
+namespace bitoscope::plugin_c_sdk {
 
 std::optional<ThreadCpu> currentThreadCpu();
 

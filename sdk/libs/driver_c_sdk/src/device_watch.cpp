@@ -43,18 +43,19 @@ WatchClock& steadyWatchClock() {
   return clock;
 }
 
-std::vector<ipc::Envelope> entryChanges(const std::vector<ipc::DeviceInfo>& before,
+std::vector<ipc::PluginMessage> entryChanges(const std::vector<ipc::DeviceInfo>& before,
                                         const std::vector<ipc::DeviceInfo>& after) {
   auto find = [](const std::vector<ipc::DeviceInfo>& list, const std::string& id) {
     return std::find_if(list.begin(), list.end(), [&](const ipc::DeviceInfo& d) { return d.id == id; });
   };
-  std::vector<ipc::Envelope> out;
+  constexpr uint64_t kNoRequest = 0;
+  std::vector<ipc::PluginMessage> out;
   for (const ipc::DeviceInfo& d : before) {
-    if (find(after, d.id) == after.end()) out.push_back(ipc::Envelope{0, ipc::DeviceDetached{d.id, "removed"}});
+    if (find(after, d.id) == after.end()) out.emplace_back(kNoRequest, ipc::DeviceDetached{d.id, "removed"});
   }
   for (const ipc::DeviceInfo& d : after) {
     const auto was = find(before, d.id);
-    if (was == before.end() || *was != d) out.push_back(ipc::Envelope{0, ipc::DeviceListed{d}});
+    if (was == before.end() || *was != d) out.emplace_back(kNoRequest, ipc::DeviceListed{d});
   }
   return out;
 }
@@ -107,7 +108,7 @@ int runWatch(ipc::ByteSource& in, FrameOutput& out, const WatchedDevices& device
     logLine(ipc::LogLevel::error, initial.error());
     return kExitFailed;
   }
-  if (auto sent = out.send(ipc::Envelope{0, ipc::DeviceList{*initial, true, report.driverName, report.pluginVersion}}); !sent) {
+  if (auto sent = out.send(ipc::PluginMessage{0, ipc::DeviceList{*initial, true, report.driverName, report.pluginVersion}}); !sent) {
     notices.stop();
     logLine(ipc::LogLevel::error, std::format("device list could not be written: {}", sent.error().message));
     return kExitFailed;
@@ -117,7 +118,7 @@ int runWatch(ipc::ByteSource& in, FrameOutput& out, const WatchedDevices& device
   std::thread watcher([state, &out, &devices, &clock, timing, current = std::move(*initial),
                        lastListAt = firstListAt]() mutable {
     const auto tell = [&](std::vector<ipc::DeviceInfo> after) {
-      for (const ipc::Envelope& change : entryChanges(current, after)) {
+      for (const ipc::PluginMessage& change : entryChanges(current, after)) {
         if (auto sent = out.send(change); !sent) return false;
       }
       current = std::move(after);
@@ -130,7 +131,7 @@ int runWatch(ipc::ByteSource& in, FrameOutput& out, const WatchedDevices& device
       if (state->failure) {
         const ipc::WatchFailed failed{*state->failure};
         lock.unlock();
-        const auto sent = out.send(ipc::Envelope{0, failed});
+        const auto sent = out.send(ipc::PluginMessage{0, failed});
         lock.lock();
         if (!sent) state->broken = true;
         return;
@@ -204,15 +205,10 @@ int runWatch(ipc::ByteSource& in, FrameOutput& out, const WatchedDevices& device
       break;
     }
     if (!frame->has_value()) break;
-    auto envelope = ipc::decodeEnvelope(**frame);
-    std::optional<uint64_t> id;
-    if (envelope) {
-      if (envelope->requestId != 0 && !std::holds_alternative<ipc::Refusal>(envelope->body)) id = envelope->requestId;
-    } else if (envelope.error().requestId) {
-      id = *envelope.error().requestId;
-    }
-    if (!id) {
-      if (envelope && std::holds_alternative<ipc::ListAgain>(envelope->body)) {
+    const auto message = ipc::decodeHostMessage(**frame);
+    const uint64_t id = message ? message->requestId : message.error().requestId.value_or(0);
+    if (id == 0) {
+      if (message && std::holds_alternative<ipc::ListAgain>(message->body)) {
         {
           std::lock_guard lock(state->mutex);
           if (state->listAsked) continue;
@@ -224,7 +220,7 @@ int runWatch(ipc::ByteSource& in, FrameOutput& out, const WatchedDevices& device
     }
     ipc::Refusal refusal{"this driver was started with --watch: it reports devices as they come and go, and answers "
                          "no requests (start it with --device <id> to drive device)"};
-    if (auto sent = out.send(ipc::Envelope{*id, std::move(refusal)}); !sent && sent.error().broken) {
+    if (auto sent = out.send(ipc::PluginMessage{id, std::move(refusal)}); !sent && sent.error().broken) {
       exit = kExitFailed;
       break;
     }

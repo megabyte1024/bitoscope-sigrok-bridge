@@ -22,13 +22,21 @@ enum class DecodeErrorKind {
   unknownEnum
 };
 
-std::string_view toString(DecodeErrorKind kind);
-
 struct DecodeError {
   DecodeErrorKind kind = DecodeErrorKind::malformed;
   std::string message;
   std::optional<uint64_t> requestId;
   uint16_t member = 0;
 };
+
+DecodeError missingField(std::string message);
+
+DecodeError emptyUnion(std::string_view what);
+
+DecodeError unknownMember(std::string_view what, uint16_t member);
+
+DecodeError unknownMessage(std::string_view sender, uint16_t member);
+
+std::optional<DecodeError> needsRequestId(uint64_t requestId, std::string_view what);
 
 }

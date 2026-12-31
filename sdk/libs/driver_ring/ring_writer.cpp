@@ -14,6 +14,8 @@
 #include <utility>
 
 #include "numbers_as_text.h"
+#include "ring_producer.h"
+#include "ring_text.h"
 
 namespace bitoscope::plugin_ring {
 
@@ -23,23 +25,14 @@ namespace {
 
 using bulk_ring::AcquireError;
 using bulk_ring::AcquireErrorKind;
-using bulk_ring::BulkRing;
 using bulk_ring::ChunkHeader;
 using bulk_ring::FailureKind;
+using bulk_ring::hexId;
+using bulk_ring::inQuotes;
 using bulk_ring::ProducerState;
+using bulk_ring::RingProducer;
 
 constexpr uint64_t kWaitSliceMs = 20;
-
-std::string hexId(uint64_t v) {
-  static constexpr char kDigits[] = "0123456789abcdef";
-  std::string out = "0x";
-  for (int shift = 60; shift >= 0; shift -= 4) {
-    out += kDigits[(v >> shift) & 0xFu];
-  }
-  return out;
-}
-
-std::string inQuotes(std::string_view name) { return std::format("\"{}\"", name); }
 
 std::string encodingName(uint32_t encoding) {
   if (encoding == kRingEncodingChannelMajor) {
@@ -53,14 +46,6 @@ std::string encodingName(uint32_t encoding) {
 
 RingWriteError writeError(RingWriteErrorKind kind, std::string message) {
   return RingWriteError{kind, std::move(message)};
-}
-
-std::expected<uint64_t, std::string> capturePayloadBytes(uint32_t encoding, uint32_t num_channels,
-                                                         uint64_t num_samples) {
-  if (auto ok = checkCaptureGeometry(encoding, num_channels); !ok) {
-    return std::unexpected(ok.error());
-  }
-  return chunkPayloadBytes(encoding, num_channels, num_samples);
 }
 
 }
@@ -84,7 +69,7 @@ class RingWriter {
  public:
   static std::expected<std::unique_ptr<RingWriter>, std::string> open(std::string_view name, uint64_t capture_id,
                                                                      bulk_ring::Timing timing) {
-    auto ring = BulkRing::open(name, std::move(timing));
+    auto ring = RingProducer::open(name, std::move(timing));
     if (!ring) {
       return std::unexpected(std::format("cannot write this capture into ring {}: {}", inQuotes(name), ring.error()));
     }
@@ -122,7 +107,7 @@ class RingWriter {
     if (chunk.encoding == kRingEncodingChannelRuns) {
       return writeRunsAdmitted(chunk, payload, false);
     }
-    const auto bytes = capturePayloadBytes(chunk.encoding, chunk.num_channels, chunk.num_samples);
+    const auto bytes = chunkPayloadBytes(chunk.encoding, chunk.num_channels, chunk.num_samples);
     if (!bytes) {
       return fail(RingWriteErrorKind::BadChunk, chunk.first_sample_index, chunk.num_samples,
                   std::format("chunk at sample {} cannot be written: {}", withThousands(chunk.first_sample_index),
@@ -153,7 +138,7 @@ class RingWriter {
     uint64_t offset = 0;
     while (done < chunk.num_samples) {
       const uint64_t n = (std::min)(per_slot, chunk.num_samples - done);
-      const uint64_t piece_bytes = capturePayloadBytes(chunk.encoding, chunk.num_channels, n).value();
+      const uint64_t piece_bytes = chunkPayloadBytes(chunk.encoding, chunk.num_channels, n).value();
       const uint64_t first = chunk.first_sample_index + done;
       auto slot = ring_.tryAcquire(piece_bytes);
       if (!slot) {
@@ -291,7 +276,7 @@ class RingWriter {
       return fail(RingWriteErrorKind::BadChunk, chunk.first_sample_index, chunk.num_samples,
                   "commitChunk() without beginChunk()", "driver committed chunk it never began");
     }
-    const auto bytes = capturePayloadBytes(chunk.encoding, chunk.num_channels, chunk.num_samples);
+    const auto bytes = chunkPayloadBytes(chunk.encoding, chunk.num_channels, chunk.num_samples);
     if (!bytes) {
       return fail(RingWriteErrorKind::BadChunk, chunk.first_sample_index, chunk.num_samples,
                   std::format("chunk at sample {} cannot be committed: {}", withThousands(chunk.first_sample_index),
@@ -341,7 +326,7 @@ class RingWriter {
   }
 
  private:
-  explicit RingWriter(BulkRing ring) : ring_(std::move(ring)) {}
+  explicit RingWriter(RingProducer ring) : ring_(std::move(ring)) {}
 
   void noteFill() {
     const uint64_t in_use = ring_.produced() - ring_.consumed() + 1;
@@ -417,7 +402,7 @@ class RingWriter {
     return std::unexpected(writeError(RingWriteErrorKind::Stopped, error.message));
   }
 
-  BulkRing ring_;
+  RingProducer ring_;
   bool stopped_ = false;
   uint64_t next_sample_ = 0;
   std::optional<uint64_t> begun_bytes_;

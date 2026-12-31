@@ -23,7 +23,7 @@
 
 namespace bitoscope::plugin_c_sdk {
 
-std::vector<ipc::Envelope> entryChanges(const std::vector<ipc::DeviceInfo>& before,
+std::vector<ipc::PluginMessage> entryChanges(const std::vector<ipc::DeviceInfo>& before,
                                         const std::vector<ipc::DeviceInfo>& after);
 
 struct WatchTiming {

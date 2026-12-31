@@ -14,14 +14,23 @@
 
 namespace bitoscope::bulk_ring {
 
+enum class NameIs { created, opened };
+
 class SharedMapping {
  public:
-  static std::expected<SharedMapping, std::string> create(std::string_view name, uint64_t bytes);
+  struct Unmap {
+    size_t bytes;
+    void* section;
+    void operator()(uint8_t* base) const noexcept;
+  };
+
   static std::expected<SharedMapping, std::string> open(std::string_view name);
 
+  SharedMapping(std::string name, NameIs name_is, void* view, Unmap unmap) noexcept
+      : name_(std::move(name)), name_is_(name_is), view_(static_cast<uint8_t*>(view), unmap) {}
   SharedMapping(SharedMapping&&) noexcept = default;
   ~SharedMapping() {
-    if (created_) removeName();
+    if (name_is_ == NameIs::created) removeName();
   }
 
   uint8_t* base() const { return view_.get(); }
@@ -31,18 +40,10 @@ class SharedMapping {
   }
 
  private:
-  struct Unmap {
-    size_t bytes;
-    void* section;
-    void operator()(uint8_t* base) const noexcept;
-  };
-
-  SharedMapping(std::string name, bool created, void* view, Unmap unmap) noexcept
-      : name_(std::move(name)), created_(created), view_(static_cast<uint8_t*>(view), unmap) {}
   static void unlink(std::string_view name) noexcept;
 
   std::string name_;
-  bool created_;
+  NameIs name_is_;
   bool named_ = true;
   std::unique_ptr<uint8_t, Unmap> view_;
 };
@@ -51,12 +52,13 @@ class WakeObject {
  public:
   enum class Wait { Woken, TimedOut, Failed };
 
-  static std::expected<WakeObject, std::string> create(std::string_view ring_name, std::string_view name);
   static std::expected<WakeObject, std::string> open(std::string_view ring_name, std::string_view name);
 
+  WakeObject(std::string name, NameIs name_is, void* handle) noexcept
+      : name_(std::move(name)), name_is_(name_is), handle_(handle) {}
   WakeObject(WakeObject&&) noexcept = default;
   ~WakeObject() {
-    if (created_) removeName();
+    if (name_is_ == NameIs::created) removeName();
   }
 
   void signal() const noexcept;
@@ -70,12 +72,10 @@ class WakeObject {
     void operator()(void* handle) const noexcept;
   };
 
-  WakeObject(std::string name, bool created, void* handle) noexcept
-      : name_(std::move(name)), created_(created), handle_(handle) {}
   static void unlink(std::string_view name) noexcept;
 
   std::string name_;
-  bool created_;
+  NameIs name_is_;
   bool named_ = true;
   std::unique_ptr<void, Close> handle_;
 };

@@ -2,8 +2,9 @@
 
 add_library(bitoscope_plugin_ipc STATIC
     ipc_capnp_boundary.cpp
+    ipc_capnp_builder.cpp
+    ipc_decode_error.cpp
     ipc_frame.cpp
-    ipc_memory_stream.cpp
     ipc_messages.cpp
     ipc_properties.cpp
     plugin_version.cpp
